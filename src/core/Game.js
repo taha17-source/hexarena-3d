@@ -1178,8 +1178,8 @@ export class Game {
         style: 'normal',
         baseYaw: Math.atan2(-b.z, goalX - b.x),
       };
-      this.restartTimer = 10.5;
-      this._spAuto = { kind, timer: 0, max: 10.0 };
+      this.restartTimer = 20.5;
+      this._spAuto = { kind, timer: 0, max: 20.0 };
       this.hud?.setSetPieceTimer?.(0);
       this.arena.setFreeKickCamera(b.x, b.z, carrier.team === MATCH.TEAM_BLUE ? 1 : -1, true);
       this.controls.setFkAimMode?.(true);
@@ -1189,7 +1189,7 @@ export class Game {
       this._updateFkArc();
     } else if (carrier && carrier.isHuman) {
       // Taç, korner, aut gibi diğer duran toplarda da 10 sn otomatik aksiyon çizgisi
-      this._spAuto = { kind: kind || 'set-piece', timer: 0, max: 10.0 };
+      this._spAuto = { kind: kind || 'set-piece', timer: 0, max: 20.0 };
       this.hud?.setSetPieceTimer?.(0);
     } else {
       this._spAuto = null;
