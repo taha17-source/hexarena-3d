@@ -125,6 +125,7 @@ export class Game {
         sprintHeld: false,
         skillPressed: false,
         powerPressed: false,
+        loftThroughPressed: false,
       };
     }
     this._tickInput = {
@@ -147,6 +148,7 @@ export class Game {
       sprintHeld: false,
       skillPressed: false,
       powerPressed: false,
+        loftThroughPressed: false,
     };
     this._netInputOut = {
       moveX: 0,
@@ -168,6 +170,7 @@ export class Game {
       sprintHeld: false,
       skillPressed: false,
       powerPressed: false,
+        loftThroughPressed: false,
     };
 
     // Wire physics event callbacks -> SFX, Arena VFX & HUD callouts
@@ -285,6 +288,29 @@ export class Game {
         const label = ev.callType === 'corner' ? '🚩 KORNER!' : ev.callType === 'goal-kick' ? '🥅 Kale vuruşu' : 'TAÇ!';
         this.hud?.showToast?.(label, 'info', 1800);
         Sfx.whistle('kickoff');
+      },
+      onFreeKick: (ev) => {
+        if (this.phase === 'lobby') return;
+        // Sert faul: top faul yapılan takımın en yakın oyuncusuna verilir
+        Sfx.whistle('kickoff');
+        this.hud?.showToast?.('🚨 FAUL! Serbest vuruş', 'error', 2000);
+        const b = this.physics.ball;
+        let best = -1;
+        let bestD = 1e9;
+        for (let i = 0; i < 6; i++) {
+          const pp = this.physics.players[i];
+          if (!pp.active || pp.team !== ev.team || pp.isGK) continue;
+          const dd = Math.hypot(pp.x - ev.x, pp.z - ev.z);
+          if (dd < bestD) { bestD = dd; best = i; }
+        }
+        if (best >= 0) {
+          const pp = this.physics.players[best];
+          b.x = ev.x; b.z = ev.z; b.y = 0; b.vx = 0; b.vy = 0; b.vz = 0; b.spinY = 0;
+          b.carrierIndex = best;
+          b.shotStyle = '';
+          pp.x = ev.x; pp.z = ev.z; pp.vx = 0; pp.vz = 0;
+          pp.hasBall = true; pp.trapLockTimer = 0; pp.stunTimer = 0;
+        }
       },
     });
   }
@@ -582,6 +608,7 @@ export class Game {
         dst.throughPressed = Boolean(input.throughPressed);
         dst.skillPressed = Boolean(input.skillPressed);
         dst.powerPressed = Boolean(input.powerPressed);
+        dst.loftThroughPressed = Boolean(input.loftThroughPressed);
         dst.loftPressed = Boolean(input.loftPressed);
         dst.sprintHeld = Boolean(input.sprintHeld);
         break;
@@ -816,6 +843,7 @@ export class Game {
           this._netInputOut.chipPressed = st.chipPressed;
           this._netInputOut.skillPressed = st.skillPressed;
           this._netInputOut.powerPressed = st.powerPressed;
+          this._netInputOut.loftThroughPressed = st.loftThroughPressed;
           this._netInputOut.finesseHeld = st.finesseHeld;
           this._netInputOut.finesseJustPressed = st.finesseJustPressed;
           this._netInputOut.finesseJustReleased = st.finesseJustReleased;
@@ -864,6 +892,7 @@ export class Game {
     ti.chipPressed = isFirstTick ? src.chipPressed : false;
     ti.skillPressed = isFirstTick ? Boolean(src.skillPressed) : false;
     ti.powerPressed = isFirstTick ? Boolean(src.powerPressed) : false;
+    ti.loftThroughPressed = isFirstTick ? Boolean(src.loftThroughPressed) : false;
     ti.finesseHeld = src.finesseHeld;
     ti.finesseJustPressed = isFirstTick ? src.finesseJustPressed : false;
     ti.finesseJustReleased = isFirstTick ? src.finesseJustReleased : false;
@@ -894,6 +923,7 @@ export class Game {
           ri.loftPressed = false;
           ri.skillPressed = false;
           ri.powerPressed = false;
+          ri.loftThroughPressed = false;
         }
       }
     }
@@ -998,6 +1028,7 @@ export class Game {
       this._perfObj.pingMs = this.netClient && this.netClient.connected ? this.netClient.pingMs : null;
       this._perfObj.renderScale = this.renderScale.current;
       this.hud.updatePerf?.(this._perfObj);
+      this.hud.drawRadar?.(this.physics.players, this.physics.ball, this.humanIndex);
 
       this._syncClockHud(false);
 

@@ -72,6 +72,7 @@ export class Controls {
       chipPressed: false,
       skillPressed: false,
       powerPressed: false,
+      loftThroughPressed: false,
       finesseHeld: false,
       finesseJustPressed: false,
       finesseJustReleased: false,
@@ -115,6 +116,8 @@ export class Controls {
     this._touchFinesseHeld = false;
 
     this._throughPointerId = null;
+    this._throughStartY = 0;
+    this._throughSwiped = false;
     this._sprintPointerId = null;
     this._touchSprintHeld = false;
 
@@ -243,6 +246,8 @@ export class Controls {
     this._finessePointerId = null;
     this._touchFinesseHeld = false;
     this._throughPointerId = null;
+    this._throughStartY = 0;
+    this._throughSwiped = false;
     this._sprintPointerId = null;
     this._touchSprintHeld = false;
 
@@ -259,6 +264,7 @@ export class Controls {
     this.state.chipPressed = false;
     this.state.skillPressed = false;
     this.state.powerPressed = false;
+    this.state.loftThroughPressed = false;
     this.state.finesseHeld = false;
     this.state.finesseJustPressed = false;
     this.state.finesseJustReleased = false;
@@ -454,6 +460,13 @@ export class Controls {
           this.state.loftPressed = true;
           haptic(18);
         }
+      } else if (ev.pointerId === this._throughPointerId) {
+        // ARA PAS swipe up = havadan ara pas
+        if (!this._throughSwiped && this._throughStartY - ev.clientY > 36) {
+          this._throughSwiped = true;
+          this.state.loftThroughPressed = true;
+          haptic(16);
+        }
       }
     }, { passive: true });
 
@@ -502,8 +515,9 @@ export class Controls {
       ev.preventDefault();
       unlockAudio();
       this._throughPointerId = ev.pointerId;
-      // Attack = Ara Pas, Defense = PRES (teammate press)
-      this.state.throughPressed = true;
+      this._throughStartY = ev.clientY;
+      this._throughSwiped = false;
+      // Ara pas bırakınca ateşlenir; yukarı kaydırılırsa havadan ara pas olur
       d.btnThrough.classList.add('active');
       haptic(10);
     }, { passive: false });
@@ -569,6 +583,10 @@ export class Controls {
     if (id === this._throughPointerId) {
       this._throughPointerId = null;
       this._dom.btnThrough?.classList.remove('active');
+      // Yukarı kaydırılmadıysa yerden ara pası şimdi ateşle
+      if (!this._throughSwiped) this.state.throughPressed = true;
+      this._throughStartY = 0;
+      this._throughSwiped = false;
     }
     if (id === this._sprintPointerId) {
       this._sprintPointerId = null;
@@ -666,6 +684,7 @@ export class Controls {
     this.state.chipPressed = false;
     this.state.skillPressed = false;
     this.state.powerPressed = false;
+    this.state.loftThroughPressed = false;
     this.state.finesseJustPressed = false;
     this.state.finesseJustReleased = false;
   }

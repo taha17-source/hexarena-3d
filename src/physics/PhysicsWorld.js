@@ -36,6 +36,7 @@ function createInputSlot() {
     chipPressed: false,
     skillPressed: false,
     powerPressed: false,
+    loftThroughPressed: false,
   };
 }
 
@@ -144,6 +145,7 @@ export class PhysicsWorld {
       onPenalty: callbacks.onPenalty || null,
       onSetPiece: callbacks.onSetPiece || null,
       onSkill: callbacks.onSkill || null,
+      onFreeKick: callbacks.onFreeKick || null,
     };
 
     this.players = new Array(6);
@@ -222,6 +224,7 @@ export class PhysicsWorld {
     this.callbacks.onPenalty = callbacks.onPenalty || null;
     this.callbacks.onSetPiece = callbacks.onSetPiece || null;
     this.callbacks.onSkill = callbacks.onSkill || null;
+    this.callbacks.onFreeKick = callbacks.onFreeKick || null;
   }
 
   setHumanPlayerName(name) {
@@ -251,6 +254,7 @@ export class PhysicsWorld {
     dst.chipPressed = !!src.chipPressed;
     if (src.skillPressed) dst.skillPressed = true;
     if (src.powerPressed) dst.powerPressed = true;
+    if (src.loftThroughPressed) dst.loftThroughPressed = true;
   }
 
   resetMatch(freePlay = false) {
@@ -374,6 +378,7 @@ export class PhysicsWorld {
       inp.chipPressed = false;
       inp.skillPressed = false;
       inp.powerPressed = false;
+      inp.loftThroughPressed = false;
     }
   }
 
@@ -464,6 +469,7 @@ export class PhysicsWorld {
       inp.chipPressed = false;
       inp.skillPressed = false;
       inp.powerPressed = false;
+      inp.loftThroughPressed = false;
     }
 
     // 5. Goal check & flush queued callbacks (onGoal, onKick, onPassConfirmed, etc.)
@@ -585,6 +591,11 @@ export class PhysicsWorld {
           p.kickCharge = 0;
         } else if (inp.throughPressed || p.bufferedAction === 'through') {
           this._executeThroughBall(p);
+          p.bufferedAction = '';
+          p.kickCharge = 0;
+        } else if (inp.loftThroughPressed) {
+          // ARA PAS swipe-up = havadan ara pas (koşu yoluna, havada)
+          this._executeLoftedThrough(p);
           p.bufferedAction = '';
           p.kickCharge = 0;
         } else if (inp.chipPressed || inp.loftPressed || p.bufferedAction === 'chip' || p.bufferedAction === 'loft') {
@@ -726,7 +737,8 @@ export class PhysicsWorld {
           p.tackleCooldown = 0.45;
           return;
         }
-        carrier.stunTimer = PHYSICS.STEAL_STUN_SEC;
+        // Press ile çalma adamı dondurmaz: yalnızca kısa sendeleme
+        carrier.stunTimer = 0.12;
         carrier.trapLockTimer = 0.55;
         carrier.hasBall = false;
       }
@@ -901,6 +913,25 @@ export class PhysicsWorld {
     this._releaseBall(p, kx, kz, speed, 0.45, 0, target.index, true, false);
   }
 
+  _executeLoftedThrough(p) {
+    // Havadan ara pas: koşu yoluna, yerden yüksek
+    const target = this._findPassTarget(p, true);
+    let kx = p.aimX;
+    let kz = p.aimZ;
+    let speed = 17.0;
+    if (target.index >= 0) {
+      const dx = target.leadX - p.x;
+      const dz = target.leadZ - p.z;
+      const len = Math.hypot(dx, dz) || 1;
+      kx = dx / len;
+      kz = dz / len;
+      speed = Math.max(15.0, Math.min(26.0, 12.5 + len * 0.45));
+      p.facingX = kx;
+      p.facingZ = kz;
+    }
+    this._releaseBall(p, kx, kz, speed, PHYSICS.LOFT_VY * 1.05, 0, target.index, true, true);
+  }
+
   _executeLoftOrChip(p, charge = 0.25, forceChip = false) {
     const oppGoalX = p.team === MATCH.TEAM_BLUE ? PITCH.HALF_W : -PITCH.HALF_W;
     const distToGoal = Math.hypot(oppGoalX - p.x, p.z);
@@ -948,9 +979,11 @@ export class PhysicsWorld {
     let dirX = p.facingX;
     let dirZ = p.facingZ;
     if (mLen > 0.1) { dirX = inp.moveX / mLen; dirZ = inp.moveZ / mLen; }
-    p.vx += dirX * 7.5;
-    p.vz += dirZ * 7.5;
-    p.skillTimer = 0.22;
+    // Sprintte çalım = topu öne sürme patlaması (daha sert)
+    const burst = inp.sprintHeld ? 10.5 : 7.5;
+    p.vx += dirX * burst;
+    p.vz += dirZ * burst;
+    p.skillTimer = inp.sprintHeld ? 0.3 : 0.22;
     p.skillCooldown = 1.1;
     p.stamina = Math.max(0, p.stamina - 12);
     if (p.stamina <= 0) p.sprintExhausted = true;
@@ -1123,15 +1156,22 @@ export class PhysicsWorld {
         if (dist < p.r + opp.r + 0.12) {
           // Topa ulaşan kayma temizdir: faul stun'ı verme; top çalma ayrıca işlenir.
           if (Math.hypot(b.x - p.x, b.z - p.z) <= PHYSICS.SLIDE_REACH) continue;
-          opp.stunTimer = 0.65;
+          // Sert müdahale (topu ıskalayıp adama girdi): kurban 1sn yerde kalır.
+          // Ceza sahası içindeyse penaltı, dışındaysa serbest vuruş (kayma başına bir kez).
+          opp.stunTimer = 1.0;
           opp.contestCooldown = Math.max(opp.contestCooldown, 0.9);
-          // Penalty area check (box size approx 16.5m deep, width defined by HALF_H)
-          // Own penalty box means sliding player is defending
-          const inOwnBox = Math.abs(p.x) > PITCH.HALF_W - 9.5 && Math.abs(p.z) < 9.5 && (p.x * (p.team === MATCH.TEAM_BLUE ? -1 : 1) > 0);
-          if (inOwnBox && !p.penaltyEmitted) {
+          if (!p.penaltyEmitted) {
             p.penaltyEmitted = true;
-            const penSpotX = (p.team === MATCH.TEAM_BLUE ? -1 : 1) * (PITCH.HALF_W - 6.6);
-            this._emit('onPenalty', penSpotX, 0, 0, 1, 0, opp.team, -1, -1, false, false, false);
+            p.slideTimer = 0; // faul: kayma burada biter, top tekrar çalınamaz
+            const inOwnBox = Math.abs(p.x) > PITCH.HALF_W - 9.5 && Math.abs(p.z) < 9.5 && (p.x * (p.team === MATCH.TEAM_BLUE ? -1 : 1) > 0);
+            if (inOwnBox) {
+              const penSpotX = (p.team === MATCH.TEAM_BLUE ? -1 : 1) * (PITCH.HALF_W - 6.6);
+              this._emit('onPenalty', penSpotX, 0, 0, 1, 0, opp.team, -1, -1, false, false, false);
+            } else {
+              const fkX = Math.max(-PITCH.HALF_W + 2, Math.min(PITCH.HALF_W - 2, opp.x));
+              const fkZ = Math.max(-PITCH.HALF_H + 2, Math.min(PITCH.HALF_H - 2, opp.z));
+              this._emit('onFreeKick', fkX, 0, fkZ, 1, 0, opp.team, -1, -1, false, false, false, 'free-kick');
+            }
           }
         }
       }
@@ -1231,8 +1271,8 @@ export class PhysicsWorld {
         const dist = Math.hypot(dx, dz);
 
         if (p.slideTimer > 0 && dist <= PHYSICS.SLIDE_REACH) {
-          // Temiz kayma: top doğrudan kayan oyuncuda kalır (PES tarzı top alma).
-          carrier.stunTimer = PHYSICS.STEAL_STUN_SEC;
+          // Temiz kayma: top doğrudan kayan oyuncuda kalır; eski taşıyıcı 1sn yerde kalır.
+          carrier.stunTimer = 1.0;
           carrier.trapLockTimer = 0.55;
           // Eski taşıyıcı geriye savrulur ve kısa süre geri dürtemez; alan açılır.
           carrier.vx += p.slideDirX * 3.2;
@@ -1624,18 +1664,18 @@ export class PhysicsWorld {
       const defending = gx > 0 ? MATCH.TEAM_RED : MATCH.TEAM_BLUE;
       const lastTeam = this.lastTouchIndex >= 0 ? this.players[this.lastTouchIndex].team : '';
       if (lastTeam === attacking) {
-        // Goal kick for defending team (GK)
-        let gkIdx = -1;
+        // Kale vuruşunu genelde stoper (slot 1) kullanır, kaleci değil
+        let stopperIdx = -1;
         for (let i = 0; i < 6; i++) {
           const p = this.players[i];
-          if (p.active && p.team === defending && p.isGK) {
-            gkIdx = i;
+          if (p.active && p.team === defending && p.slot === 1) {
+            stopperIdx = i;
             break;
           }
         }
         const spotX = gx * (PITCH.HALF_W - 5.5);
-        this._restartWithBall(defending, spotX, 0, gkIdx);
-        this._emit('onSetPiece', spotX, 0, 0, 1, 0, defending, gkIdx, -1, false, false, false, 'goal-kick');
+        this._restartWithBall(defending, spotX, 0, stopperIdx);
+        this._emit('onSetPiece', spotX, 0, 0, 1, 0, defending, stopperIdx, -1, false, false, false, 'goal-kick');
       } else {
         // Corner for attacking team
         let zRef = b.z;
