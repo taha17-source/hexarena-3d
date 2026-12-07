@@ -575,18 +575,18 @@ export class HUD {
     bindPractice(e.btnPracticeGk, 'gk');
 
     e.btnPracticeNext?.addEventListener('click', () => {
-      Sfx.click();
       this.handlers.onPracticeNext?.();
+      Sfx.click();
     });
 
     e.btnPracticeExit?.addEventListener('click', () => {
-      Sfx.click();
       this.handlers.onPracticeExit?.();
+      Sfx.click();
     });
 
     e.btnFkShoot?.addEventListener('click', () => {
-      Sfx.click();
       this.handlers.onFkShoot?.();
+      Sfx.click();
     });
 
     // Oda pozisyon tahtası: boş slota geç, doluya takas isteği / host taşıması
