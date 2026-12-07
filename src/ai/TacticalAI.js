@@ -20,6 +20,7 @@ const DIFFICULTY_CONFIGS = {
     skillChance: 0,
     slideChance: 0.05,
     diveChance: 0.3,
+    gkReact: 0.4, gkReadErr: 1.15,
   },
   normal: {
     key: 'normal',
@@ -34,6 +35,7 @@ const DIFFICULTY_CONFIGS = {
     skillChance: 0.15,
     slideChance: 0.18,
     diveChance: 0.55,
+    gkReact: 0.29, gkReadErr: 0.75,
   },
   legend: {
     key: 'legend',
@@ -48,6 +50,7 @@ const DIFFICULTY_CONFIGS = {
     skillChance: 0.35,
     slideChance: 0.35,
     diveChance: 0.8,
+    gkReact: 0.2, gkReadErr: 0.4,
   },
 };
 
@@ -74,6 +77,13 @@ function createBotState() {
     sprint: false,
     pressHeld: false,
     restartPlay: null,
+    gkShotActive: false,
+    gkShotT: 0,
+    gkShotTick: 0,
+    gkReadErr: 0,
+    gkGuess: 0,
+    gkDiveDone: false,
+    gkDiveRoll: false,
     input: {
       moveX: 0,
       moveZ: 0,
@@ -281,7 +291,7 @@ export class TacticalAI {
       if (p.hasBall) {
         this._decideWithBall(physics, p, bs, atkSign, ownGoalX, oppGoalX);
       } else {
-        this._decideWithoutBall(physics, p, bs, atkSign, ownGoalX, oppGoalX);
+        this._decideWithoutBall(physics, p, bs, atkSign, ownGoalX, oppGoalX, dt);
       }
     }
 
@@ -716,7 +726,7 @@ export class TacticalAI {
     }
   }
 
-  _decideWithoutBall(physics, p, bs, atkSign, ownGoalX, oppGoalX) {
+  _decideWithoutBall(physics, p, bs, atkSign, ownGoalX, oppGoalX, dt = 1 / 120) {
     const b = physics.ball;
     const teamHasBall = b.carrierIndex >= 0 && physics.players[b.carrierIndex].team === p.team;
     const teamPressActive =
@@ -734,32 +744,71 @@ export class TacticalAI {
       const goalHalfW = PITCH.GOAL_HALF_W;
 
       if (towardsOwnGoal) {
-        // Exact arrival time to goal line with spin/curve awareness
+        // İnsan kaleci gibi: şut anında BİLMEZ — tepki süresi + okuma hatası var,
+        // ortada giden şutta köşe tahmini yapar, bazen yanlış tarafa yatar.
         const tArrival = (ownGoalX - b.x) / b.vx;
         if (tArrival > 0 && tArrival < 2.2) {
           const spin = b.spinY || 0;
           const predictedZ = b.z + b.vz * tArrival + 0.5 * spin * 0.22 * tArrival * tArrival;
           const predictedY = Math.max(0, (b.y || 0) + (b.vy || 0) * tArrival - 4.9 * tArrival * tArrival);
           const aimedOnTarget = Math.abs(predictedZ) <= goalHalfW + 1.25;
+          const clampGoalZ = (z) => Math.max(-(goalHalfW - 0.35), Math.min(goalHalfW - 0.35, z));
+
+          // Yeni şutun ilk görüldüğü kare: bir kereye mahsus okuma + tahmin yap
+          if (!bs.gkShotActive) {
+            bs.gkShotActive = true;
+            bs.gkShotT = 0;
+            bs.gkShotTick = physics.tickCount || 0;
+            bs.gkDiveDone = false;
+            bs.gkDiveRoll = Math.random() < Math.min(0.96, this.config.diveChance + (bVelMag > 16.0 ? 0.15 : 0));
+            const errMag = this.config.gkReadErr * (0.35 + Math.random() * 0.95) * (Math.abs(spin) > 3 ? 1.6 : 1);
+            bs.gkReadErr = (Math.random() < 0.5 ? -1 : 1) * errMag;
+            if (Math.abs(predictedZ) < 0.85) {
+              // Ortaya şut: kaleci ya olduğu yerde bekler ya bir köşeye tahmin eder
+              bs.gkGuess = Math.random() < 0.55 ? (Math.random() < 0.5 ? -1 : 1) : 0;
+            } else {
+              // Köşe şutu: küçük ihtimalle aldatılır, yanlış tarafa yatar
+              bs.gkGuess = Math.random() < 0.14 ? -Math.sign(predictedZ) : Math.sign(predictedZ);
+            }
+          }
+          // Tepki süresi fizik saatiyle ölçülür (AI düşünme aralığından bağımsız)
+          bs.gkShotT = ((physics.tickCount || 0) - (bs.gkShotTick || 0)) / 120;
+          const reacted = bs.gkShotT >= (this.config.gkReact || 0.28);
 
           bs.targetX = ownGoalX + atkSign * 1.15;
-          bs.targetZ = Math.max(-(goalHalfW - 0.35), Math.min(goalHalfW - 0.35, predictedZ));
+          if (!reacted) {
+            // Tepki anı gelmedi: topun pozisyonuna yarım yarım kay, çizgiyi bilme
+            bs.targetZ = clampGoalZ(p.z * 0.62 + Math.max(-goalHalfW, Math.min(goalHalfW, b.z)) * 0.34);
+          } else if (bs.gkGuess === 0) {
+            // Ortada beklemeyi seçti: merkeze yakın durur, tam üstüne gideni tutar
+            bs.targetZ = clampGoalZ(predictedZ * 0.55 + bs.gkReadErr * 0.35);
+          } else {
+            // Tahmin ettiği köşeye okuma-hatalı hedef; köşe tahmini en az 1.4m
+            // olmalı ki kaleci ortadan gerçekten ayrılıp o tarafa yatsın
+            let readZ = predictedZ + bs.gkReadErr;
+            if (Math.sign(readZ) !== bs.gkGuess) readZ = bs.gkGuess * Math.max(1.3, Math.abs(predictedZ) * 0.85);
+            readZ = bs.gkGuess * Math.max(1.4, Math.abs(readZ));
+            bs.targetZ = clampGoalZ(readZ);
+          }
           bs.sprint = true;
           bs.pressHeld = true;
 
-          // Timely dive for fast shots aimed inside the goal frame
-          const lateralReach = Math.abs(predictedZ - p.z);
-          if (aimedOnTarget && (tArrival < 0.42 || Math.abs(b.x - p.x) < 4.0) && lateralReach > 0.65) {
-            const diveProb = Math.min(0.96, this.config.diveChance + (bVelMag > 16.0 ? 0.15 : 0));
-            if (Math.random() < diveProb) {
+          // Atlama kararı şut başına BİR kez verilir (her kare yeniden zar atılmaz)
+          const lateralReach = Math.abs(bs.targetZ - p.z);
+          const commitZ = bs.targetZ;
+          if (reacted && aimedOnTarget && !bs.gkDiveDone && (tArrival < 0.42 || Math.abs(b.x - p.x) < 4.0) && lateralReach > 0.65) {
+            bs.gkDiveDone = true;
+            if (bs.gkDiveRoll && bs.gkGuess !== 0) {
               bs.input.divePressed = true;
-              bs.input.diveUp = predictedY > 1.05 || lateralReach > 1.75;
+              bs.input.diveUp = predictedY > 1.05 || Math.abs(commitZ) > 1.75;
             }
           }
           bs.aimX = atkSign;
           bs.aimZ = 0;
           return;
         }
+      } else {
+        bs.gkShotActive = false;
       }
 
       if (b.carrierIndex !== -1) {

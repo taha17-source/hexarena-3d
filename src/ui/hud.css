@@ -947,7 +947,7 @@ html, body { overscroll-behavior: none; }
 .fk-shoot-btn {
   position: fixed;
   bottom: calc(max(18px, env(safe-area-inset-bottom, 0px)) + 54px);
-  left: 50%;
+  left: calc(50% - 52px);
   transform: translateX(-50%);
   padding: 10px 26px;
   border-radius: 999px;
@@ -982,38 +982,39 @@ html, body { overscroll-behavior: none; }
 /* Frikik / Penaltı Şut Tarzı Seçici */
 .fk-style-bar {
   position: fixed;
-  left: 50%;
+  left: calc(50% - 52px);
   bottom: max(18px, env(safe-area-inset-bottom, 0px));
   transform: translateX(-50%);
   z-index: 42;
   display: flex;
   gap: 6px;
-  padding: 6px 8px;
-  border-radius: 999px;
-  background: rgba(10, 15, 28, 0.82);
-  border: 1px solid rgba(148, 163, 184, 0.28);
-  backdrop-filter: blur(8px);
+  padding: 2px 4px;
+  border: none;
+  background: transparent;
+  box-shadow: none;
   pointer-events: auto;
 }
 .fk-style-bar.hidden { display: none !important; }
 .fk-style-btn {
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  background: rgba(30, 41, 59, 0.72);
-  color: #e2e8f0;
+  border: 1px solid transparent;
+  background: transparent;
+  color: rgba(226, 232, 240, 0.92);
   font-size: 12px;
   font-weight: 800;
-  padding: 7px 11px;
+  padding: 7px 9px;
   border-radius: 999px;
   cursor: pointer;
   white-space: nowrap;
   touch-action: manipulation;
-  transition: transform 0.1s ease, background 0.15s ease, border-color 0.15s ease;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.85), 0 0 2px rgba(0, 0, 0, 0.9);
+  transition: transform 0.1s ease, color 0.15s ease;
 }
 .fk-style-btn.active {
-  background: linear-gradient(135deg, #2563eb, #06b6d4);
-  border-color: #67e8f9;
-  color: #ffffff;
-  box-shadow: 0 0 12px rgba(6, 182, 212, 0.45);
+  background: transparent;
+  border-color: transparent;
+  color: #67e8f9;
+  box-shadow: inset 0 -2px 0 rgba(103, 232, 249, 0.9);
+  text-shadow: 0 0 10px rgba(34, 211, 238, 0.75), 0 1px 6px rgba(0, 0, 0, 0.85);
 }
 .fk-style-btn:active { transform: scale(0.95); }
 @media (max-width: 680px) {
@@ -1169,7 +1170,6 @@ html, body { overscroll-behavior: none; }
 .room-badge,
 .hud-icon-btn,
 .fullscreen-global-btn,
-.fk-style-bar,
 .sp-timer-bar,
 .drill-panel,
 .mc-pill-btn {
