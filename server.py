@@ -91,6 +91,39 @@ class RoomPlayer:
     ws: WebSocket
     is_host: bool = False
     last_seen: float = field(default_factory=time.time)
+    latest_snap: Optional[str] = None
+    snap_event: asyncio.Event = field(default_factory=asyncio.Event)
+    snap_task: Optional[asyncio.Task] = None
+
+    def start_pump(self) -> None:
+        if self.snap_task and not self.snap_task.done():
+            return
+        self.snap_task = asyncio.create_task(self._pump_loop())
+
+    def stop_pump(self) -> None:
+        if self.snap_task and not self.snap_task.done():
+            self.snap_task.cancel()
+        self.snap_task = None
+        self.latest_snap = None
+
+    async def _pump_loop(self) -> None:
+        try:
+            while True:
+                await self.snap_event.wait()
+                self.snap_event.clear()
+                msg = self.latest_snap
+                self.latest_snap = None
+                if msg is None:
+                    continue
+                try:
+                    await asyncio.wait_for(self.ws.send_text(msg), timeout=2.5)
+                except asyncio.TimeoutError:
+                    # Yavaş mobil bağlantıda sadece eski kareyi düşür, oyuncuyu odadan ATMA!
+                    continue
+                except Exception:
+                    break
+        except asyncio.CancelledError:
+            pass
 
     def to_public(self) -> Dict[str, Any]:
         return {
@@ -163,18 +196,20 @@ def list_public_rooms() -> List[Dict[str, Any]]:
 
 
 async def broadcast_room_list() -> None:
+    targets = list(LOBBY_SOCKETS.items())
+    if not targets:
+        return
     payload = json.dumps({"type": "room_list", "rooms": list_public_rooms()}, separators=(",", ":"))
-    dead: List[str] = []
-    for pid, ws in list(LOBBY_SOCKETS.items()):
-        try:
-            await ws.send_text(payload)
-        except Exception:
-            dead.append(pid)
-    for pid in dead:
-        LOBBY_SOCKETS.pop(pid, None)
+    results = await asyncio.gather(
+        *(_safe_send(ws, payload, 0.15) for _, ws in targets),
+        return_exceptions=True,
+    )
+    for (pid, _), ok in zip(targets, results):
+        if ok is not True:
+            LOBBY_SOCKETS.pop(pid, None)
 
 
-async def _safe_send(ws: WebSocket, msg: str, timeout: float = 0.08) -> bool:
+async def _safe_send(ws: WebSocket, msg: str, timeout: float = 2.0) -> bool:
     try:
         await asyncio.wait_for(ws.send_text(msg), timeout=timeout)
         return True
@@ -187,12 +222,14 @@ async def broadcast_room_raw(room: Room, raw_msg: str, exclude: Optional[str] = 
     if not targets:
         return
     results = await asyncio.gather(
-        *(_safe_send(p.ws, raw_msg, 0.08) for _, p in targets),
+        *(_safe_send(p.ws, raw_msg, 2.0) for _, p in targets),
         return_exceptions=True,
     )
     dead = [pid for (pid, _), ok in zip(targets, results) if ok is not True]
     for pid in dead:
-        room.players.pop(pid, None)
+        pl = room.players.pop(pid, None)
+        if pl:
+            pl.stop_pump()
     if not room.players:
         ROOMS.pop(room.code, None)
 
@@ -308,7 +345,9 @@ async def get_room(code: str) -> JSONResponse:
 async def _leave_current_room(pid: str, current_room: Optional[Room]) -> None:
     if not current_room or pid not in current_room.players:
         return
-    current_room.players.pop(pid, None)
+    leaving = current_room.players.pop(pid, None)
+    if leaving:
+        leaving.stop_pump()
     if len(current_room.players) < 2:
         current_room.in_match = False
     if not current_room.players:
@@ -533,15 +572,16 @@ async def ws_endpoint(ws: WebSocket) -> None:
                 host = current_room.players.get(current_room.host_id)
                 if host and host.id != pid:
                     data["from"] = pid
-                    try:
-                        await host.ws.send_text(json.dumps(data, separators=(",", ":")))
-                    except Exception:
-                        pass
+                    asyncio.create_task(_safe_send(host.ws, json.dumps(data, separators=(",", ":")), 1.5))
                 continue
 
             if mtype == "snapshot" and pid == current_room.host_id:
-                # Zero re-serialization & parallel non-blocking fan-out: eliminates online stutter/HOL blocking
-                await broadcast_room_raw(current_room, raw, exclude=pid)
+                # 0ms non-blocking latest-only snapshot coalescing: yavaş 4G'de kuyruk/donma ve yanlış atılma SIFIR!
+                for pid2, p2 in list(current_room.players.items()):
+                    if pid2 != pid:
+                        p2.start_pump()
+                        p2.latest_snap = raw
+                        p2.snap_event.set()
                 continue
 
     except WebSocketDisconnect:

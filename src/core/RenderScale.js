@@ -73,9 +73,10 @@ export class RenderScale {
   _initialScale(start) {
     const dprRaw = window.devicePixelRatio || 1;
     if (this._isTouch) {
-      return Math.min(this.max, Math.max(this.min, Math.min(dprRaw, 2.0)));
+      // Mobilde 2.0x DPR 4 kat piksel yükü yaratıp kasma yapıyordu; 1.25x net + sabit 60 FPS!
+      return Math.min(this.max, Math.max(this.min, Math.min(dprRaw, 1.25)));
     }
-    const dpr = Math.min(dprRaw, 2.0);
+    const dpr = Math.min(dprRaw, 1.5);
     return Math.min(this.max, Math.max(this.min, Math.min(start, dpr)));
   }
 
@@ -113,7 +114,7 @@ export class RenderScale {
       this._pushSample(dt * 1000, dt);
     }
 
-    if (this._winT >= 1.5 && this._winN > 0) {
+    if (this._winT >= 0.8 && this._winN > 0) {
       const avg = this._winSum / this._winN;
       this.avgMs = avg;
       this.fps = Math.round(1000 / Math.max(1, dt > 0 ? (this._winT / this._winN) * 1000 : avg));

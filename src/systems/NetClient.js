@@ -148,6 +148,7 @@ export class NetClient {
   }
 
   connect() {
+    this._manualDisconnect = false;
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       return Promise.resolve();
     }
@@ -174,6 +175,14 @@ export class NetClient {
         this.connected = false;
         this._connectPromise = null;
         this._stopPing();
+        if (!this._manualDisconnect) {
+          clearTimeout(this._reconnTimer);
+          this._reconnTimer = setTimeout(() => {
+            if (!this._manualDisconnect && !this.connected) {
+              this.connect().catch(() => {});
+            }
+          }, 2500);
+        }
       };
       ws.onmessage = (ev) => {
         try {
@@ -209,9 +218,11 @@ export class NetClient {
         this.room = msg.room;
         this.onMatchStart?.(this.room);
         break;
-      case 'input':
-        this.onRemoteInput?.(msg.from, msg.input);
+      case 'input': {
+        const inp = Array.isArray(msg.d) ? this._unpackInput(msg.d) : msg.input;
+        if (inp) this.onRemoteInput?.(msg.from, inp);
         break;
+      }
       case 'snapshot':
         this.onSnapshot?.(msg);
         break;
@@ -310,20 +321,81 @@ export class NetClient {
     this._send({ type: 'score_update', blue, red });
   }
 
+  _packInput(i) {
+    let f = 0;
+    if (i.hasAim) f |= 1;
+    if (i.shootHeld) f |= 2;
+    if (i.shootJustPressed) f |= 4;
+    if (i.shootJustReleased) f |= 8;
+    if (i.passPressed) f |= 16;
+    if (i.pressHeld) f |= 32;
+    if (i.throughPressed) f |= 64;
+    if (i.loftPressed) f |= 128;
+    if (i.chipPressed) f |= 256;
+    if (i.finesseHeld) f |= 512;
+    if (i.finesseJustPressed) f |= 1024;
+    if (i.finesseJustReleased) f |= 2048;
+    if (i.sprintHeld) f |= 4096;
+    if (i.skillPressed) f |= 8192;
+    if (i.powerPressed) f |= 16384;
+    if (i.loftThroughPressed) f |= 32768;
+    if (i.divePressed) f |= 65536;
+    if (i.diveUp) f |= 131072;
+    return [
+      Math.round((i.moveX || 0) * 100) / 100,
+      Math.round((i.moveZ || 0) * 100) / 100,
+      Math.round((i.aimX || 0) * 100) / 100,
+      Math.round((i.aimZ || 0) * 100) / 100,
+      f,
+      Number(i.diveDir) || 0,
+    ];
+  }
+
+  _unpackInput(d) {
+    const f = d[4] | 0;
+    return {
+      moveX: Number(d[0]) || 0,
+      moveZ: Number(d[1]) || 0,
+      aimX: Number(d[2]) || 0,
+      aimZ: Number(d[3]) || 0,
+      hasAim: Boolean(f & 1),
+      shootHeld: Boolean(f & 2),
+      shootJustPressed: Boolean(f & 4),
+      shootJustReleased: Boolean(f & 8),
+      passPressed: Boolean(f & 16),
+      pressHeld: Boolean(f & 32),
+      throughPressed: Boolean(f & 64),
+      loftPressed: Boolean(f & 128),
+      chipPressed: Boolean(f & 256),
+      finesseHeld: Boolean(f & 512),
+      finesseJustPressed: Boolean(f & 1024),
+      finesseJustReleased: Boolean(f & 2048),
+      sprintHeld: Boolean(f & 4096),
+      skillPressed: Boolean(f & 8192),
+      powerPressed: Boolean(f & 16384),
+      loftThroughPressed: Boolean(f & 32768),
+      divePressed: Boolean(f & 65536),
+      diveUp: Boolean(f & 131072),
+      diveDir: Number(d[5]) || 0,
+    };
+  }
+
   sendInput(input) {
     if (!this.connected || !this.room || !this.ws) return;
-    // Mobil/yavaş bağlantıda kuyruk birikmesini (donma hissi) önle
-    if (this.ws.bufferedAmount > 8192) return;
-    this._send({ type: 'input', input });
+    // Mobil/yavaş bağlantıda kuyruk birikmesini önle + 45 byte ultra-kompakt paket!
+    if (this.ws.bufferedAmount > 4096) return;
+    this._send({ type: 'input', d: this._packInput(input) });
   }
 
   sendSnapshot(snapshot) {
     if (!this.connected || !this.room || !this.ws) return;
-    if (this.ws.bufferedAmount > 16384) return;
+    if (this.ws.bufferedAmount > 12288) return;
     this._send(snapshot);
   }
 
   disconnect() {
+    this._manualDisconnect = true;
+    clearTimeout(this._reconnTimer);
     this._stopPing();
     if (this.ws) {
       try { this.ws.close(); } catch { /* ignore */ }

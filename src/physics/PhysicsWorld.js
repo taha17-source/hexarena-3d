@@ -10,7 +10,7 @@ const GOAL_BACK_X = PITCH.HALF_W + PITCH.GOAL_DEPTH;
 const MAX_EVENTS = 32;
 // Normalises the speed-scaled Magnus term so a tuned spinY of +-12.5 reads as a
 // strong, playable banana curl instead of a physics-breaking loop.
-const MAGNUS_SPEED_NORM = 0.2;
+const MAGNUS_SPEED_NORM = PHYSICS.MAGNUS_SPEED_NORM;
 
 const BLUE_NAMES = ['Kaptan', 'Kuzey', 'Atlas'];
 const RED_NAMES = ['Vortex', 'Pars', 'Titan'];
@@ -39,6 +39,7 @@ function createInputSlot() {
     loftThroughPressed: false,
     divePressed: false,
     diveUp: false,
+    diveDir: 0,
     slidePressed: false,
   };
 }
@@ -264,6 +265,7 @@ export class PhysicsWorld {
     if (src.divePressed) dst.divePressed = true;
     if (src.slidePressed) dst.slidePressed = true;
     dst.diveUp = Boolean(src.diveUp);
+    dst.diveDir = Number(src.diveDir) || 0;
   }
 
   resetMatch(freePlay = false) {
@@ -600,7 +602,7 @@ export class PhysicsWorld {
       p.shootHeld = shootHeld;
       p.prevShootHeld = shootHeld;
 
-      // Kaleci atlayışı: insan kalecide ŞUT/PAS/ATLA tuşlarının hepsi akıllı kurtarış atlayışı yapar!
+      // Kaleci atlayışı: özel 1. şahıs kaleci tuşları (⬅️ SOLA UÇ / ➡️ SAĞA UÇ / 🧤 KURTAR)
       const gkDiveTrigger = p.isGK && !p.hasBall && (inp.divePressed || (p.isHuman && (inp.shootJustPressed || inp.passPressed)));
       if (gkDiveTrigger && p.diveCooldown <= 0 && p.stunTimer <= 0) {
         const b = this.ball;
@@ -608,7 +610,6 @@ export class PhysicsWorld {
         let ddx = dmLen > 0.1 ? inp.moveX / dmLen : 0;
         let ddz = dmLen > 0.1 ? inp.moveZ / dmLen : (b.z >= p.z ? 1 : -1);
         let upDive = Boolean(inp.diveUp);
-        // İnsan kaleciye akıllı şut takip asisti: top kaleye geliyorsa iniş noktasına doğru kanat aç
         if (p.isHuman) {
           const toMe = (p.x - b.x) * b.vx > 0;
           let targetZ = b.z;
@@ -618,26 +619,25 @@ export class PhysicsWorld {
             targetZ = Math.max(-PITCH.GOAL_HALF_W + 0.25, Math.min(PITCH.GOAL_HALF_W - 0.25, b.z + b.vz * tArr));
             predY = Math.max(0, b.y + b.vy * tArr - 0.5 * PHYSICS.BALL_GRAVITY * tArr * tArr);
           }
-          const dzBall = targetZ - p.z;
-          const bSignZ = Math.abs(dzBall) > 0.15 ? Math.sign(dzBall) : ddz;
-          if (dmLen > 0.15) {
-            // Oyuncunun seçtiği yön + topa manyetik düzeltme
-            ddz = ddz * 0.45 + bSignZ * 0.55;
-            ddx *= 0.45;
+          // 1. şahıs ekran sağ vektörü: Mavi kaleci (+X'e bakar) için sağ=+Z, Kırmızı (-X'e bakar) için sağ=-Z
+          const screenRightZ = p.team === MATCH.TEAM_BLUE ? 1 : -1;
+          const explicitDir = Number(inp.diveDir) || 0;
+          if (explicitDir !== 0) {
+            ddx = 0;
+            ddz = explicitDir * screenRightZ;
           } else {
+            const dzBall = targetZ - p.z;
+            const bSignZ = Math.abs(dzBall) > 0.12 ? Math.sign(dzBall) : ddz;
             ddx = 0;
             ddz = bSignZ;
           }
-          const dl = Math.hypot(ddx, ddz) || 1;
-          ddx /= dl;
-          ddz /= dl;
-          if (predY > 1.25 || b.y > 1.35 || b.vy > 2.8) upDive = true;
+          if (predY > 1.2 || b.y > 1.3 || b.vy > 2.6) upDive = true;
         }
-        const diveBoost = p.isHuman ? 12.8 : (upDive ? 7.5 : 10.5);
+        const diveBoost = p.isHuman ? 13.5 : (upDive ? 7.5 : 10.5);
         p.vx = ddx * diveBoost;
         p.vz = ddz * diveBoost;
         p.diveTimer = p.isHuman ? 0.44 : 0.36;
-        p.diveCooldown = p.isHuman ? 0.52 : 0.85;
+        p.diveCooldown = p.isHuman ? 0.48 : 0.85;
         p.diveUpNow = upDive;
         p.kickAnim = 1.0;
         this._emit('onSkill', p.x, 0.6, p.z, 0.5, 0, p.team, p.index, -1, false, false, false);
@@ -1085,8 +1085,57 @@ export class PhysicsWorld {
     this._emit('onSkill', p.x, 0.3, p.z, 0.4, 0, p.team, p.index, -1, false, false, false);
   }
 
+  // Frikik önizlemesiyle gerçek uçuşun paylaştığı tek balistik simülasyon
+  simulateArc(x, y, z, vx, vy, vz, spinY, out) {
+    // Birebir aynı entegrasyon sırası: Magnus -> yatay hareket -> yatay
+    // sürtünme -> dikey (yerçekimi + yükselen topa hava sürtünmesi) uçuş.
+    // Böylece çizilen neon yay, gerçek topla milimetrik çakışır.
+    const cap = Math.floor(out.length / 3);
+    let n = 0;
+    const dt = 0.0075;
+    const damp = Math.pow(PHYSICS.BALL_DAMPING, dt * 60);
+    const airDrag = Math.pow(PHYSICS.BALL_AIR_DRAG, dt * 60);
+    out[n * 3] = x; out[n * 3 + 1] = y; out[n * 3 + 2] = z;
+    n++;
+    let spin = spinY;
+    for (let i = 0; i < 192; i++) {
+      const spd = Math.hypot(vx, vz);
+      if (spd > 1.5 && Math.abs(spin) > 0.05) {
+        const px = -vz / spd;
+        const pz = vx / spd;
+        const mag = spin * spd * PHYSICS.MAGNUS_ACCEL * PHYSICS.MAGNUS_SPEED_NORM;
+        vx += px * mag * dt;
+        vz += pz * mag * dt;
+        spin *= Math.pow(0.992, dt * 60);
+      }
+      x += vx * dt;
+      z += vz * dt;
+      vx *= damp;
+      vz *= damp;
+      if (y > 0 || Math.abs(vy) > 0.02) {
+        vy -= PHYSICS.BALL_GRAVITY * dt;
+        if (vy > 0) vy *= airDrag;
+        y += vy * dt;
+        if (y <= 0) {
+          y = 0;
+          if (n < cap) {
+            out[n * 3] = x; out[n * 3 + 1] = y; out[n * 3 + 2] = z;
+            n++;
+          }
+          break;
+        }
+      }
+      if (i % 6 === 5 && n < cap) {
+        out[n * 3] = x; out[n * 3 + 1] = y; out[n * 3 + 2] = z;
+        n++;
+      }
+      if (Math.abs(x) > PITCH.HALF_W + PITCH.GOAL_DEPTH) break;
+    }
+    return n;
+  }
+
   executeFreeKick(p, dirX, dirZ, speed, vy, spinY) {
-    if (!p || !p.hasBall) return false;
+    if (!p || this.ball.carrierIndex !== p.index) return false;
     // Guarantee real lift on set-piece strikes: even a flat "power" free kick
     // must climb into the 2.5m+ band or the keeper eats it every time.
     const lift = Math.max(vy, PHYSICS.FREEKICK_MIN_VY);

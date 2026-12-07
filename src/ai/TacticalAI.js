@@ -175,17 +175,20 @@ export class TacticalAI {
     const ownGoalX = -atkSign * PITCH.HALF_W;
     const b = physics.ball;
 
-    // Keep slot 2 as dedicated GK if active, dynamically swap field players
-    let gkIdx = -1;
-    let bestGkDist = 1e9;
-    for (let k = 0; k < 3; k++) {
-      const idx = startIdx + k;
-      const p = physics.players[idx];
-      if (!p.active) continue;
-      const dGoal = Math.hypot(p.x - ownGoalX, p.z) - (p.isGK ? 8.0 : 0);
-      if (dGoal < bestGkDist) {
-        bestGkDist = dGoal;
-        gkIdx = idx;
+    // Slot 2 her zaman sabit kalecidir — insan kaleci kaleden açılsa bile bot rolü çalamaz!
+    const dedicatedGk = startIdx + 2;
+    let gkIdx = physics.players[dedicatedGk]?.active ? dedicatedGk : -1;
+    if (gkIdx < 0) {
+      let bestGkDist = 1e9;
+      for (let k = 0; k < 3; k++) {
+        const idx = startIdx + k;
+        const p = physics.players[idx];
+        if (!p.active) continue;
+        const dGoal = Math.hypot(p.x - ownGoalX, p.z) - (p.isGK ? 8.0 : 0);
+        if (dGoal < bestGkDist) {
+          bestGkDist = dGoal;
+          gkIdx = idx;
+        }
       }
     }
 
@@ -319,12 +322,20 @@ export class TacticalAI {
 
     if (humanCallingIdx >= 0) {
       const mate = physics.players[humanCallingIdx];
-      const dx = mate.x - p.x;
-      const dz = mate.z - p.z;
+      const dx = mate.x + (mate.vx || 0) * 0.22 - p.x;
+      const dz = mate.z + (mate.vz || 0) * 0.22 - p.z;
       const len = Math.hypot(dx, dz) || 1;
       bs.aimX = dx / len;
       bs.aimZ = dz / len;
-      inp.passPressed = true;
+      const laneClear = this._isPassLaneClear(physics, p.x, p.z, mate.x, mate.z, p.team, 1.25);
+      if (mate.passCallType === 'loft' || (!laneClear && len > 10.5)) {
+        inp.loftThroughPressed = true;
+      } else if (mate.passCallType === 'through' || ((mate.vx || 0) * atkSign > 1.5 && laneClear)) {
+        inp.throughPressed = true;
+      } else {
+        inp.passPressed = true;
+      }
+      mate.passCallTimer = 0;
       return;
     }
 
@@ -551,9 +562,34 @@ export class TacticalAI {
     bs.aimX = gx / gLen;
     bs.aimZ = gz / gLen;
 
-    // 1. Smart shooting: chip if GK rushes out, finesse to far post from angle, power shot when open
-    const holdNeed = distToOppGoal < 16.0 ? Math.min(cfg.dribbleHoldMin, 0.12) : cfg.dribbleHoldMin;
-    if (distToOppGoal < 20.0 && bs.dribbleTimer > holdNeed && !bs.chargingShot) {
+    // 0. İnsan takım arkadaşı müsait koşu yapıyorsa bencilce uzaktan vurmak yerine ona gollük pas çıkar!
+    if (bs.dribbleTimer > 0.16 && !bs.chargingShot) {
+      for (let i = 0; i < 6; i++) {
+        const hm = physics.players[i];
+        if (!hm.active || hm.team !== p.team || !hm.isHuman || hm.isGK || i === p.index) continue;
+        const hDistGoal = Math.hypot(oppGoalX - hm.x, hm.z);
+        const hForward = (hm.x - p.x) * atkSign;
+        const md = Math.hypot(hm.x - p.x, hm.z - p.z);
+        if (md > 3.2 && (hForward > 2.0 || hDistGoal < distToOppGoal - 1.5)
+            && this._isPassLaneClear(physics, p.x, p.z, hm.x, hm.z, p.team, 1.3)) {
+          const leadX = hm.x + (hm.vx || 0) * 0.25;
+          const leadZ = hm.z + (hm.vz || 0) * 0.25;
+          const pdx = leadX - p.x;
+          const pdz = leadZ - p.z;
+          const plen = Math.hypot(pdx, pdz) || 1;
+          bs.aimX = pdx / plen;
+          bs.aimZ = pdz / plen;
+          if ((hm.vx || 0) * atkSign > 1.4 && hForward > 3.0) inp.throughPressed = true;
+          else inp.passPressed = true;
+          return;
+        }
+      }
+    }
+
+    // 1. Smart shooting: yalnız önü açıkken vur (rakibin bacağına 20m'den kör şut çekme!)
+    const holdNeed = distToOppGoal < 15.0 ? Math.min(cfg.dribbleHoldMin, 0.12) : cfg.dribbleHoldMin;
+    const shotLaneOpen = distToOppGoal < 10.5 || this._isPassLaneClear(physics, p.x, p.z, oppGoalX, 0, p.team, 1.05);
+    if (distToOppGoal < 18.5 && shotLaneOpen && bs.dribbleTimer > holdNeed && !bs.chargingShot) {
       let oppGkX = oppGoalX - atkSign * 1.5;
       let oppGkZ = 0;
       let gkOffLine = 0;

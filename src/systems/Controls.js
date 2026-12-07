@@ -75,6 +75,10 @@ export class Controls {
       loftThroughPressed: false,
       divePressed: false,
       diveUp: false,
+      diveDir: 0, // -1 = sola uç, +1 = sağa uç, 0 = topa akıllı uçuş
+      diveAimed: false, // true = joystick yönüyle bilinçli köşe/yükseklik seçildi
+      rawStickX: 0, // ham ekran-uzayı joystick X (-1 sol .. +1 sağ)
+      rawStickY: 0, // ham ekran-uzayı joystick Y (-1 yukarı .. +1 aşağı)
       finesseHeld: false,
       finesseJustPressed: false,
       finesseJustReleased: false,
@@ -108,6 +112,7 @@ export class Controls {
     this._shootStartX = 0;
     this._shootStartY = 0;
     this._shootSwiped = false;
+    this._shootWasGkDive = false;
     this._touchShootHeld = false;
 
     this._passPointerId = null;
@@ -121,6 +126,7 @@ export class Controls {
     this._throughPointerId = null;
     this._throughStartY = 0;
     this._throughSwiped = false;
+    this._throughWasGkLoft = false;
     this._sprintPointerId = null;
     this._touchSprintHeld = false;
 
@@ -172,6 +178,7 @@ export class Controls {
 
   setGKMode(on) {
     this._gkMode = Boolean(on);
+    this.mobileRoot?.classList.toggle('mode-gk', this._gkMode);
     this._syncPossessionLabels();
   }
 
@@ -218,16 +225,38 @@ export class Controls {
       if (lb) lb.textContent = lbl;
     };
 
+    if (this._gkMode) {
+      if (isDef) {
+        // 8 yönlü joystick nişanlı 1. şahıs kaleci kontrolleri: ATLA · TUT · DEPAR
+        setBtn(d.btnShoot, '🧤', 'ATLA');
+        setBtn(d.btnPass, '🛡️', 'TUT');
+        setBtn(d.btnSprint, '🏃', 'DEPAR');
+        d.btnShoot?.classList.remove('hidden');
+        d.btnPass?.classList.remove('hidden');
+        d.btnThrough?.classList.add('hidden');
+      } else {
+        // Kaleci topu yakaladığında dağıtım tuşları
+        setBtn(d.btnShoot, '🚀', 'DEGAJ');
+        setBtn(d.btnPass, '🎯', 'PAS');
+        setBtn(d.btnThrough, '🎈', 'UZUN PAS');
+        setBtn(d.btnSprint, '🏃', 'DEPAR');
+        d.btnShoot?.classList.remove('hidden');
+        d.btnPass?.classList.remove('hidden');
+        d.btnThrough?.classList.remove('hidden');
+      }
+      return;
+    }
+
     if (isDef) {
       // Defense: BASKI = normal press/müdahale; KAYMA = ayrı düşüren/faullü kayma tuşu.
-      setBtn(d.btnShoot, this._gkMode ? '🧤' : '🦶', this._gkMode ? 'ATLAMA' : 'KAYMA');
+      setBtn(d.btnShoot, '🦶', 'KAYMA');
       setBtn(d.btnPass, '🛡️', 'BASKI');
       setBtn(d.btnSprint, '🏃', 'DEPAR');
       d.btnShoot?.classList.remove('hidden');
       d.btnThrough?.classList.add('hidden');
     } else {
       // Attack: ŞUT (swipe down=Plase, swipe up=Aşırtma, swipe right=güç), PLASE, PAS (swipe up=Yüksek), ARA PAS, DEPAR
-      setBtn(d.btnShoot, this._gkMode ? '🧤' : '⚽', this._gkMode ? 'ATLAMA' : 'ŞUT');
+      setBtn(d.btnShoot, '⚽', 'ŞUT');
       setBtn(d.btnPass, '🎯', 'PAS');
       setBtn(d.btnThrough, '⚡', 'ARA PAS');
       setBtn(d.btnSprint, '🏃', 'DEPAR');
@@ -250,6 +279,7 @@ export class Controls {
     this._touchMoveX = 0;
     this._touchMoveZ = 0;
     this._shootPointerId = null;
+    this._shootWasGkDive = false;
     this._touchShootHeld = false;
     this._passPointerId = null;
     this._touchPressHeld = false;
@@ -258,11 +288,14 @@ export class Controls {
     this._throughPointerId = null;
     this._throughStartY = 0;
     this._throughSwiped = false;
+    this._throughWasGkLoft = false;
     this._sprintPointerId = null;
     this._touchSprintHeld = false;
 
     this.state.moveX = 0;
     this.state.moveZ = 0;
+    this.state.rawStickX = 0;
+    this.state.rawStickY = 0;
     this.state.shootHeld = false;
     this.state.shootJustPressed = false;
     this.state.shootJustReleased = false;
@@ -277,6 +310,8 @@ export class Controls {
     this.state.loftThroughPressed = false;
     this.state.divePressed = false;
     this.state.diveUp = false;
+    this.state.diveDir = 0;
+    this.state.diveAimed = false;
     this.state.finesseHeld = false;
     this.state.finesseJustPressed = false;
     this.state.finesseJustReleased = false;
@@ -393,19 +428,6 @@ export class Controls {
     };
 
     this._onWindowPointerUp = (ev) => {
-      if (ev.pointerType === 'mouse') return;
-      if (ev.pointerType === 'mouse') {
-        if (ev.button === 0 && this._mouseShootHeld) {
-          this._mouseShootHeld = false;
-          if (!this._kbShootHeld && !this._touchShootHeld) {
-            this.state.shootJustReleased = true;
-          }
-        }
-        if (ev.button === 2) {
-          this._mousePressHeld = false;
-        }
-        return;
-      }
       this._handleTouchUp(ev);
     };
 
@@ -432,11 +454,12 @@ export class Controls {
     if (!d.leftZone) return;
 
     d.leftZone.addEventListener('pointerdown', (ev) => {
-      if (!this.enabled || this._stickPointerId !== null || ev.pointerType === 'mouse') return;
+      if (!this.enabled || this._fkAimMode || this._stickPointerId !== null) return;
+      if (ev.pointerType === 'mouse' && ev.button !== 0) return;
       ev.preventDefault();
-      // Çubuğa iki kez üst üste dokun = çalım
+      // Çubuğa iki kez üst üste dokun = çalım (kaleci savunmasında değil)
       const nowMs = performance.now();
-      if (nowMs - this._lastStickTapMs < 300) this.state.skillPressed = true;
+      if (!this._gkMode && nowMs - this._lastStickTapMs < 300) this.state.skillPressed = true;
       this._lastStickTapMs = nowMs;
       unlockAudio();
       this._stickPointerId = ev.pointerId;
@@ -450,6 +473,7 @@ export class Controls {
       if (ev.pointerId === this._stickPointerId) {
         this._updateStick(ev.clientX, ev.clientY);
       } else if (ev.pointerId === this._shootPointerId) {
+        if (this._shootWasGkDive || this._fkAimMode) return;
         // ŞUT swipe: down = Plase (Finesse), up = Aşırtma (Chip), right = güç şutu
         if (ev.clientY - this._shootStartY > 36 && !this._shootSwiped) {
           this._shootSwiped = 'down';
@@ -466,6 +490,7 @@ export class Controls {
           haptic(18);
         }
       } else if (ev.pointerId === this._passPointerId) {
+        if (this._gkMode && this.possessionMode === 'defense') return;
         // PAS swipe up = Havadan pas (her zaman loft, aşırtma şutu değil)
         if (!this._passSwipedUp && this._passStartY - ev.clientY > 36) {
           this._passSwipedUp = true;
@@ -473,6 +498,7 @@ export class Controls {
           haptic(18);
         }
       } else if (ev.pointerId === this._throughPointerId) {
+        if (this._throughWasGkLoft) return;
         // ARA PAS swipe up = havadan ara pas
         if (!this._throughSwiped && this._throughStartY - ev.clientY > 36) {
           this._throughSwiped = true;
@@ -484,46 +510,66 @@ export class Controls {
 
     // PES button diamond
     d.btnShoot?.addEventListener('pointerdown', (ev) => {
-      if (!this.enabled || ev.pointerType === 'mouse') return;
+      if (!this.enabled) return;
       ev.preventDefault();
       unlockAudio();
+      if (this._gkMode && !this._fkAimMode && this.possessionMode === 'defense') {
+        // Anında 0ms 8 yönlü joystick-nişanlı kaleci atlayışı (🧤 ATLA)
+        const sx = this._touchMoveX;
+        const sy = this._touchMoveZ;
+        const dir = sx < -0.18 ? -1 : sx > 0.18 ? 1 : 0;
+        const up = sy < -0.18;
+        const aimed = Math.abs(sx) > 0.18 || Math.abs(sy) > 0.18;
+        this.state.divePressed = true;
+        this.state.diveDir = dir;
+        this.state.diveUp = up;
+        this.state.diveAimed = aimed;
+        this._shootPointerId = ev.pointerId;
+        this._shootWasGkDive = true;
+        this._touchShootHeld = false;
+        d.btnShoot.classList.add('active');
+        haptic(18);
+        return;
+      }
       this._shootPointerId = ev.pointerId;
+      this._shootWasGkDive = false;
       this._shootStartY = ev.clientY;
       this._shootStartX = ev.clientX;
       this._shootSwiped = '';
       this._touchShootHeld = true;
-      if (!this._gkMode) this.state.shootJustPressed = true;
+      this.state.shootJustPressed = true;
       d.btnShoot.classList.add('active');
       haptic(14);
     }, { passive: false });
 
     d.btnPass?.addEventListener('pointerdown', (ev) => {
-      if (!this.enabled || ev.pointerType === 'mouse') return;
+      if (!this.enabled) return;
       ev.preventDefault();
       unlockAudio();
       this._passPointerId = ev.pointerId;
       this._passStartY = ev.clientY;
       this._passSwipedUp = false;
       this._touchPressHeld = true;
-      // Yerden pas bırakınca ateşlenir; yukarı kaydırılırsa havadan pas olur
+      // Savunmada (kaleci TUT dahil): basılı tutma baskı/yakın koruma, bırakış müdahale/pas
       d.btnPass.classList.add('active');
       haptic(10);
     }, { passive: false });
 
     d.btnThrough?.addEventListener('pointerdown', (ev) => {
-      if (!this.enabled || ev.pointerType === 'mouse') return;
+      if (!this.enabled) return;
       ev.preventDefault();
       unlockAudio();
       this._throughPointerId = ev.pointerId;
       this._throughStartY = ev.clientY;
       this._throughSwiped = false;
-      // Ara pas bırakınca ateşlenir; yukarı kaydırılırsa havadan ara pas olur
+      this._throughWasGkLoft = Boolean(this._gkMode && this.possessionMode === 'attack');
+      // Kaleci topa sahipken UZUN PAS doğrudan havadan uzun pas atar
       d.btnThrough.classList.add('active');
       haptic(10);
     }, { passive: false });
 
     d.btnSprint?.addEventListener('pointerdown', (ev) => {
-      if (!this.enabled || ev.pointerType === 'mouse') return;
+      if (!this.enabled) return;
       ev.preventDefault();
       unlockAudio();
       this._sprintPointerId = ev.pointerId;
@@ -557,10 +603,9 @@ export class Controls {
       this._shootPointerId = null;
       this._touchShootHeld = false;
       this._dom.btnShoot?.classList.remove('active');
-      if (this._gkMode) {
-        // Kaleci atlayışı: yukarı çek = havaya, aşağı/dokun = yere
-        this.state.divePressed = true;
-        this.state.diveUp = (this._shootStartY - ev.clientY) > 25;
+      const wasGkDive = this._shootWasGkDive;
+      this._shootWasGkDive = false;
+      if (wasGkDive) {
         this._shootStartX = 0;
         this._shootStartY = 0;
         return;
@@ -587,8 +632,14 @@ export class Controls {
     if (id === this._throughPointerId) {
       this._throughPointerId = null;
       this._dom.btnThrough?.classList.remove('active');
-      // Yukarı kaydırılmadıysa yerden ara pası şimdi ateşle
-      if (!this._throughSwiped) this.state.throughPressed = true;
+      const wasGkLoft = this._throughWasGkLoft;
+      this._throughWasGkLoft = false;
+      if (wasGkLoft) {
+        this.state.loftPressed = true;
+      } else if (!this._throughSwiped) {
+        // Yukarı kaydırılmadıysa yerden ara pası şimdi ateşle
+        this.state.throughPressed = true;
+      }
       this._throughStartY = 0;
       this._throughSwiped = false;
     }
@@ -637,6 +688,8 @@ export class Controls {
     if (!this.enabled) {
       st.moveX = 0;
       st.moveZ = 0;
+      st.rawStickX = 0;
+      st.rawStickY = 0;
       return st;
     }
 
@@ -650,6 +703,8 @@ export class Controls {
     }
     st.moveX = mx;
     st.moveZ = mz;
+    st.rawStickX = mx;
+    st.rawStickY = mz;
 
     if (mLen > 0.08) {
       this._lastDirX = mx / mLen;
@@ -691,6 +746,8 @@ export class Controls {
     this.state.loftThroughPressed = false;
     this.state.divePressed = false;
     this.state.diveUp = false;
+    this.state.diveDir = 0;
+    this.state.diveAimed = false;
     this.state.finesseJustPressed = false;
     this.state.finesseJustReleased = false;
   }

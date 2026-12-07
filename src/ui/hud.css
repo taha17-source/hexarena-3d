@@ -1032,12 +1032,25 @@ html, body { overscroll-behavior: none; }
   border-radius: 999px;
   background: rgba(15, 23, 42, 0.78);
   border: 1px solid rgba(148, 163, 184, 0.3);
-  overflow: hidden;
+  overflow: visible;
   z-index: 38;
   pointer-events: none;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
 }
 .sp-timer-bar.hidden { display: none !important; }
+.sp-timer-bar::before {
+  content: '⏱ OTOMATİK';
+  position: absolute;
+  top: -15px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: rgba(253, 224, 171, 0.95);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.7);
+  white-space: nowrap;
+}
 .sp-timer-fill {
   height: 100%;
   width: 0%;

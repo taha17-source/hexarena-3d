@@ -464,12 +464,15 @@ def record_match_result(
 
     g = max(0, min(30, int(goals)))
     a = max(0, min(30, int(assists)))
+    d_gk = max(0, min(1, int(gk_matches)))
+    d_saves = max(0, min(50, int(saves)))
+    d_faced = max(d_saves, min(80, int(shots_faced)))
     d_win = 1 if won and not draw else 0
     d_draw = 1 if draw else 0
     d_loss = 1 if (not won and not draw) else 0
     d_mvp = 1 if is_mvp else 0
 
-    delta_elo = (24 if d_win else 4 if d_draw else -14) + g * 3 + a * 2 + (8 if d_mvp else 0)
+    delta_elo = (24 if d_win else 4 if d_draw else -14) + g * 3 + a * 2 + d_saves * 2 + (8 if d_mvp else 0)
 
     with _db_cursor() as cur:
         row = _get_row_by_username(cur, clean)
@@ -492,7 +495,7 @@ def record_match_result(
                 updated_at = ?
             WHERE id = ?;
             """.format(tbl=_TABLE),
-            (d_win, d_draw, d_loss, g, a, d_mvp, max(0, int(gk_matches)), max(0, int(saves)), max(0, int(shots_faced)), ELO_FLOOR, delta_elo, time.time(), int(row["id"])),
+            (d_win, d_draw, d_loss, g, a, d_mvp, d_gk, d_saves, d_faced, ELO_FLOOR, delta_elo, time.time(), int(row["id"])),
         )
         if not USE_POSTGRES:
             # SQLite lacks GREATEST; emulate with MAX(), which works with 2 args.
@@ -507,7 +510,7 @@ def get_leaderboard(limit: int = 15) -> List[Dict[str, Any]]:
     with _db_cursor() as cur:
         sql, params = _query(
             """
-            SELECT username, elo, matches, wins, draws, losses, goals, assists, mvps
+            SELECT username, elo, matches, wins, draws, losses, goals, assists, mvps, gk_matches, saves, shots_faced
             FROM {tbl}
             ORDER BY elo DESC, goals DESC, wins DESC
             LIMIT ?;

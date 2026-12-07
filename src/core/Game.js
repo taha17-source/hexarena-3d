@@ -649,10 +649,13 @@ export class Game {
     this._lastNetSnapAt = performance.now();
     this.freePlay = false;
 
-    this._configureMatchSlots(room, selfId);
     this.physics.resetMatch(false);
+    this._configureMatchSlots(room, selfId);
     this.ai.reset();
     this.arena.syncPlayerLabels(this.physics.players);
+    const isHumanGk = Boolean(this.physics.players[this.humanIndex]?.isGK);
+    this.controls.setGKMode?.(isHumanGk);
+    this.arena.setGkCam?.(isHumanGk);
 
     this.clockRemaining = MATCH.DURATION_SEC;
     this.lastScoringTeam = null;
@@ -822,17 +825,21 @@ export class Game {
   }
 
   onSettingsOverlayChanged(isOpen) {
-    if (!this.isOnline && this.phase !== 'lobby' && this.phase !== 'postmatch' && this.phase !== 'restart') {
+    // Ayarlar açıkken oyun (ve 10 sn duran top sayacı) durur; kapatınca
+    // kontroller yalnızca maç akışında değil, duran top / frikik nişanında da geri gelir.
+    if (!this.isOnline && this.phase !== 'lobby' && this.phase !== 'postmatch') {
       this.paused = Boolean(isOpen);
-      this.controls.setEnabled(!isOpen && (this.phase === 'playing' || this.phase === 'golden_goal'));
-    } else {
-      this.controls.setEnabled(!isOpen && (this.phase === 'playing' || this.phase === 'golden_goal'));
     }
+    const canRestore = this.phase === 'playing' || this.phase === 'golden_goal'
+      || this.phase === 'restart' || Boolean(this._fkAim);
+    this.controls.setEnabled(!isOpen && canRestore);
   }
 
   setPaused(paused) {
     this.paused = Boolean(paused);
-    if (this.phase === 'playing' || this.phase === 'golden_goal') {
+    const canRestore = this.phase === 'playing' || this.phase === 'golden_goal'
+      || this.phase === 'restart' || Boolean(this._fkAim);
+    if (canRestore) {
       this.controls.setEnabled(!this.paused);
     }
   }
@@ -859,6 +866,7 @@ export class Game {
         dst.loftThroughPressed = Boolean(input.loftThroughPressed);
         dst.divePressed = Boolean(input.divePressed);
         dst.diveUp = Boolean(input.diveUp);
+        dst.diveDir = Number(input.diveDir) || 0;
         dst.chipPressed = Boolean(input.chipPressed);
         dst.finesseHeld = Boolean(input.finesseHeld);
         dst.finesseJustPressed = Boolean(input.finesseJustPressed);
@@ -925,19 +933,10 @@ export class Game {
     const p = this.physics.players[this.humanIndex];
     if (!p || !p.active) return;
 
-    // Frikik veya penaltı: kalecinin ters köşesine akıllı şut
+    // Frikik/penaltı: süre dolarsa kullanıcının çizdiği hat aynen vurulur
+    // (herkes kendi şutunu ister; otomatik, çizgiyi ezmez)
     if (this._fkAim) {
-      let gkZ = 0;
-      for (let i = 0; i < 6; i++) {
-        const op = this.physics.players[i];
-        if (op.active && op.team !== p.team && op.isGK) { gkZ = op.z; break; }
-      }
-      const b = this.physics.ball;
-      const goalX = p.team === MATCH.TEAM_BLUE ? PITCH.HALF_W : -PITCH.HALF_W;
-      const targetZ = (gkZ >= 0 ? -1 : 1) * (PITCH.GOAL_HALF_W - 0.9);
-      const idealYaw = Math.atan2(targetZ - b.z, goalX - b.x);
-      this._fkAim.yawOff = idealYaw - this._fkAim.baseYaw;
-      this._fkAim.effectivePower = 0.68;
+      this.hud?.showToast?.('⏱ Süre doldu — çizdiğin şut kullanıldı', 'info', 1800);
       this._executeFkShot();
       return;
     }
@@ -1042,11 +1041,37 @@ export class Game {
     const hp = this.physics.players[this.humanIndex];
     const goalX = hp && hp.team === MATCH.TEAM_RED ? -PITCH.HALF_W : PITCH.HALF_W;
     const dist = Math.max(6.5, Math.min(34, Math.hypot(goalX - b.x, -b.z)));
-    const tFlight = Math.max(0.25, Math.min(1.45, dist / Math.max(10, speed)));
+    const tFlight = Math.max(0.25, Math.min(1.45, dist / Math.max(10, speed * 0.8)));
     // Balistik denklem: hangi hız seçilirse seçilsin top hedef yüksekliğinden (targetY) geçer
     const desiredY = targetY + extraArcY;
     const vy = Math.max(1.2, Math.min(14.5, (desiredY - 0.28) / tFlight + 0.5 * PHYSICS.BALL_GRAVITY * tFlight));
     return { power, speed, vy, curve };
+  }
+
+  // Kaleye nişan varsa köşeye yumuşak yardım — önizleme de vuruş da AYNI
+  // yardımlı yönü kullanır, böylece çizilen yay gerçek uçuşla çakışır.
+  _fkAssistedYaw(a, yaw, curve) {
+    const p = this.physics.players[this.humanIndex];
+    const b = this.physics.ball;
+    if (!p || !b) return yaw;
+    const goalX = p.team === MATCH.TEAM_BLUE ? PITCH.HALF_W : -PITCH.HALF_W;
+    const dirX = Math.cos(yaw);
+    const dirZ = Math.sin(yaw);
+    if (Math.abs(dirX) <= 0.05) return yaw;
+    const tGoal = (goalX - b.x) / dirX;
+    if (tGoal <= 0) return yaw;
+    const crossZ = b.z + dirZ * tGoal;
+    if (Math.abs(crossZ) >= PITCH.GOAL_HALF_W + 1.2) return yaw;
+    const cz = Math.max(-PITCH.GOAL_HALF_W + 0.5, Math.min(PITCH.GOAL_HALF_W - 0.5, crossZ));
+    let tx = goalX - b.x;
+    let tz = cz - b.z;
+    const tl = Math.hypot(tx, tz) || 1;
+    tx /= tl; tz /= tl;
+    const dot = dirX * tx + dirZ * tz;
+    if (dot <= 0.55) return yaw;
+    const curveScale = 1 - Math.min(1, Math.abs(curve || 0) / 12.5) * 0.75;
+    const w = 0.4 * Math.min(1, (dot - 0.55) / 0.45) * curveScale;
+    return Math.atan2(dirZ * (1 - w) + tz * w, dirX * (1 - w) + tx * w);
   }
 
   _updateFkArc() {
@@ -1055,48 +1080,20 @@ export class Game {
     const b = this.physics.ball;
     const { power, speed, vy: initVy, curve: initSpin } = this._getFkShotParams(a);
     a.effectivePower = power;
-    const yaw = a.baseYaw + a.yawOff;
-    let vx = Math.cos(yaw) * speed;
-    let vz = Math.sin(yaw) * speed;
-    let vy = initVy;
-    let x = b.x;
-    let y = Math.max(b.y, 0.28);
-    let z = b.z;
-    let spin = initSpin;
-    const buf = this._fkArcBuf;
-    let n = 0;
-    buf[n * 3] = x; buf[n * 3 + 1] = y; buf[n * 3 + 2] = z;
-    n++;
-    const dt = 0.06;
-    const damp = Math.pow(PHYSICS.BALL_DAMPING, dt * 60);
-    for (let i = 0; i < 32; i++) {
-      vy -= PHYSICS.BALL_GRAVITY * dt;
-      const spd = Math.hypot(vx, vz);
-      if (spd > 1.5 && Math.abs(spin) > 0.05) {
-        const px = -vz / spd;
-        const pz = vx / spd;
-        const mag = spin * spd * PHYSICS.MAGNUS_ACCEL * 0.2;
-        vx += px * mag * dt;
-        vz += pz * mag * dt;
-        spin *= Math.pow(0.992, dt * 60);
-      }
-      x += vx * dt;
-      y += vy * dt;
-      z += vz * dt;
-      vx *= damp;
-      vz *= damp;
-      if (y <= 0.28) {
-        y = 0.28;
-        buf[n * 3] = x; buf[n * 3 + 1] = y; buf[n * 3 + 2] = z;
-        n++;
-        break;
-      }
-      buf[n * 3] = x; buf[n * 3 + 1] = y; buf[n * 3 + 2] = z;
-      n++;
-      if (Math.abs(x) > PITCH.HALF_W + PITCH.GOAL_DEPTH) break;
-    }
-    this.arena.setFkArc(buf, n);
-    this.arena.setFreeKickYaw?.(a.baseYaw + a.yawOff);
+    const yaw = this._fkAssistedYaw(a, a.baseYaw + a.yawOff, initSpin);
+    // Gerçek şut topu vurucunun ayağından spawnDist ötede başlar
+    // (_releaseBall); yay aynı noktadan çizilmezse ~0.3m sapar.
+    const taker = this.physics.players[this.humanIndex];
+    const spawnDist = taker ? taker.r + b.r + 0.14 : 0;
+    const startX = taker ? taker.x + Math.cos(yaw) * spawnDist : b.x;
+    const startZ = taker ? taker.z + Math.sin(yaw) * spawnDist : b.z;
+    const n = this.physics.simulateArc(
+      startX, Math.max(b.y, 0.02), startZ,
+      Math.cos(yaw) * speed, initVy, Math.sin(yaw) * speed, initSpin,
+      this._fkArcBuf
+    );
+    this.arena.setFkArc(this._fkArcBuf, n);
+    this.arena.setFreeKickYaw?.(yaw);
 
     // Kalecinin atlayış çizgisi: şutun kale çizgisini keseceği nokta
     const goalX = Math.cos(yaw) >= 0 ? PITCH.HALF_W : -PITCH.HALF_W;
@@ -1123,32 +1120,8 @@ export class Game {
     const p = this.physics.players[this.humanIndex];
     if (!p) return;
     const { speed, vy, curve } = this._getFkShotParams(a);
-    let yaw = a.baseYaw + a.yawOff;
-    // Kaleye nişan varsa köşeye yumuşak yardım (zorluk dengesi için)
-    const b = this.physics.ball;
-    const goalX = p.team === MATCH.TEAM_BLUE ? PITCH.HALF_W : -PITCH.HALF_W;
-    const dirX = Math.cos(yaw);
-    const dirZ = Math.sin(yaw);
-    if (Math.abs(dirX) > 0.05) {
-      const tGoal = (goalX - b.x) / dirX;
-      if (tGoal > 0) {
-        const crossZ = b.z + dirZ * tGoal;
-        if (Math.abs(crossZ) < PITCH.GOAL_HALF_W + 1.2) {
-          const cz = Math.max(-PITCH.GOAL_HALF_W + 0.5, Math.min(PITCH.GOAL_HALF_W - 0.5, crossZ));
-          let tx = goalX - b.x;
-          let tz = cz - b.z;
-          const tl = Math.hypot(tx, tz) || 1;
-          tx /= tl; tz /= tl;
-          const dot = dirX * tx + dirZ * tz;
-          if (dot > 0.55) {
-            // Falso (curve) bilinçliyse asist geri çekilir
-            const curveScale = 1 - Math.min(1, Math.abs(curve) / 12.5) * 0.75;
-            const w = 0.4 * Math.min(1, (dot - 0.55) / 0.45) * curveScale;
-            yaw = Math.atan2(dirZ * (1 - w) + tz * w, dirX * (1 - w) + tx * w);
-          }
-        }
-      }
-    }
+    // Önizlemeyle birebir aynı köşe yardımı (bkz. _fkAssistedYaw)
+    const yaw = this._fkAssistedYaw(a, a.baseYaw + a.yawOff, curve);
     const ok = this.physics.executeFreeKick(p, Math.cos(yaw), Math.sin(yaw), speed, vy, curve);
     if (ok) {
       this._endFkAim();
@@ -1168,8 +1141,13 @@ export class Game {
     this._preRestartPhase = this.phase;
     this.phase = 'restart';
     this.restartTimer = 1.15;
-    this.controls.setEnabled(false);
-    this.controls.reset();
+    // İnsan kaleci antrenmanındayken kontrol asla kilitlenmesin!
+    if (this._practice?.kind === 'gk') {
+      this.controls.setEnabled(true);
+    } else {
+      this.controls.setEnabled(false);
+      this.controls.reset();
+    }
     // Duran top: herkes dursun, rakip kullananın yanına sokulmasın
     const b = this.physics.ball;
     const carrier = b.carrierIndex >= 0 ? this.physics.players[b.carrierIndex] : null;
@@ -1230,8 +1208,9 @@ export class Game {
 
   _beginCountdown() {
     this._endFkAim();
-    this.controls.setGKMode?.(false);
-    this.arena.setGkCam?.(false);
+    const isHumanGk = Boolean(this.physics.players[this.humanIndex]?.isGK);
+    this.controls.setGKMode?.(isHumanGk);
+    this.arena.setGkCam?.(isHumanGk);
     this._drill = null;
     this.hud?.hideDrill?.();
     this.phase = 'countdown';
@@ -1471,9 +1450,11 @@ export class Game {
       const hp = this.physics.players[this.humanIndex];
       if (hp) {
         const b = this.physics.ball;
-        const atk = hp.hasBall
-          || (b.carrierIndex >= 0 && this.physics.players[b.carrierIndex]?.team === hp.team)
-          || (b.carrierIndex === -1 && b.lastPassTeam === hp.team);
+        const atk = hp.isGK
+          ? hp.hasBall
+          : (hp.hasBall
+            || (b.carrierIndex >= 0 && this.physics.players[b.carrierIndex]?.team === hp.team)
+            || (b.carrierIndex === -1 && b.lastPassTeam === hp.team));
         this.controls.setPossessionMode(atk ? 'attack' : 'defense');
       }
     }
@@ -1533,6 +1514,7 @@ export class Game {
           this._netInputOut.loftThroughPressed = st.loftThroughPressed;
           this._netInputOut.divePressed = st.divePressed;
           this._netInputOut.diveUp = st.diveUp;
+          this._netInputOut.diveDir = st.diveDir || 0;
           this._netInputOut.finesseHeld = st.finesseHeld;
           this._netInputOut.finesseJustPressed = st.finesseJustPressed;
           this._netInputOut.finesseJustReleased = st.finesseJustReleased;
@@ -1617,6 +1599,7 @@ export class Game {
     ti.loftThroughPressed = isFirstTick ? Boolean(src.loftThroughPressed) : false;
     ti.divePressed = isFirstTick ? Boolean(src.divePressed) : false;
     ti.diveUp = Boolean(src.diveUp);
+    ti.diveDir = Number(src.diveDir) || 0;
     ti.finesseHeld = src.finesseHeld;
     ti.finesseJustPressed = isFirstTick ? src.finesseJustPressed : false;
     ti.finesseJustReleased = isFirstTick ? src.finesseJustReleased : false;
@@ -1635,10 +1618,11 @@ export class Game {
       }
       this.physics.setPlayerInput(this.humanIndex, ti);
       const b = this.physics.ball;
-      const teamAttacking =
-        hp.hasBall ||
-        (b.carrierIndex >= 0 && this.physics.players[b.carrierIndex]?.team === hp.team) ||
-        (b.carrierIndex === -1 && b.lastPassTeam === hp.team);
+      const teamAttacking = hp.isGK
+        ? hp.hasBall
+        : (hp.hasBall ||
+          (b.carrierIndex >= 0 && this.physics.players[b.carrierIndex]?.team === hp.team) ||
+          (b.carrierIndex === -1 && b.lastPassTeam === hp.team));
       this.controls.setPossessionMode(teamAttacking ? 'attack' : 'defense');
     }
 

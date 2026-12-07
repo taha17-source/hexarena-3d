@@ -1420,11 +1420,15 @@ export class Arena3D {
         const reachZ = diving ? -0.84 : (holding ? -0.52 : -0.58);
         const reachY = diving ? (humanP.diveUpNow ? -0.08 : -0.22) : (holding ? -0.22 : -0.27 + breathe);
         const spreadX = diving ? 0.24 : (holding ? 0.18 : 0.32);
+        // Eldivenler atlama yönüne yatar: ekran sağına uçuşta iki el de sağa uzanır
+        const screenRightZ = humanP.team === MATCH.TEAM_BLUE ? 1 : -1;
+        const diveScreenDir = diving ? Math.sign((humanP.vz || 0) * screenRightZ) : 0;
+        const leanX = diveScreenDir * 0.4;
         const lerpF = Math.min(1, dt * 14.0);
-        this._gkLeftHand.position.x += (-spreadX - this._gkLeftHand.position.x) * lerpF;
+        this._gkLeftHand.position.x += (-spreadX + leanX - this._gkLeftHand.position.x) * lerpF;
         this._gkLeftHand.position.y += (reachY - this._gkLeftHand.position.y) * lerpF;
         this._gkLeftHand.position.z += (reachZ - this._gkLeftHand.position.z) * lerpF;
-        this._gkRightHand.position.x += (spreadX - this._gkRightHand.position.x) * lerpF;
+        this._gkRightHand.position.x += (spreadX + leanX - this._gkRightHand.position.x) * lerpF;
         this._gkRightHand.position.y += (reachY - this._gkRightHand.position.y) * lerpF;
         this._gkRightHand.position.z += (reachZ - this._gkRightHand.position.z) * lerpF;
         const pitch = diving ? -0.18 : (holding ? 0.12 : 0.28);

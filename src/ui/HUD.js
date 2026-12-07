@@ -286,13 +286,12 @@ export class HUD {
     const el = this._el.controlsHint;
     if (!el) return;
     el.innerHTML =
-      '<span><b>Çubuk</b> Hareket</span>' +
-      '<span><b>ŞUT ↑</b> Aşırtma</span>' +
-      '<span><b>ŞUT →</b> Sert şut</span>' +
-      '<span><b>ŞUT ↓</b> Plase</span>' +
-      '<span><b>PAS ↑</b> Havadan pas</span>' +
-      '<span><b>2× dokun</b> Çalım</span>' +
-      '<span><b>BASKI ↑</b> Kayma</span>';
+      '<span><b>Çubuk</b> Hareket / 2× Çalım</span>' +
+      '<span><b>ŞUT ↑/↓/→</b> Aşırtma · Plase · Sert</span>' +
+      '<span><b>PAS ↑</b> Havadan</span>' +
+      '<span><b>ARA PAS ↑</b> Havadan Ara</span>' +
+      '<span><b>Savunma</b> KAYMA · BASKI</span>' +
+      '<span><b>Kaleci</b> Çubuk Yönü + ATLA</span>';
   }
 
   _updatePref(key, value) {
