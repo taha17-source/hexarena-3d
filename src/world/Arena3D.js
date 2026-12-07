@@ -650,6 +650,18 @@ export class Arena3D {
     this.fkArcLine.frustumCulled = false;
     this.fkArcLine.visible = false;
     this.scene.add(this.fkArcLine);
+
+    // Kaleci atlayış çizgisi (penaltıda/frikikte kalecinin gideceği yön)
+    this._fkGkPos = new Float32Array(6);
+    const gkGeo = new THREE.BufferGeometry();
+    gkGeo.setAttribute('position', new THREE.BufferAttribute(this._fkGkPos, 3));
+    gkGeo.setDrawRange(0, 0);
+    this.fkGkLine = new THREE.Line(gkGeo, new THREE.LineBasicMaterial({
+      color: 0x38bdf8, transparent: true, opacity: 0.9, depthWrite: false,
+    }));
+    this.fkGkLine.frustumCulled = false;
+    this.fkGkLine.visible = false;
+    this.scene.add(this.fkGkLine);
     this._fkCamOn = false;
     this._fkBallX = 0;
     this._fkBallZ = 0;
@@ -1302,7 +1314,20 @@ export class Arena3D {
       this._fkGoalSign = goalSign >= 0 ? 1 : -1;
     } else {
       this.fkArcLine.visible = false;
+      this.fkGkLine.visible = false;
     }
+  }
+
+  setFkGkLine(x1, z1, x2, z2, on) {
+    if (!on) {
+      this.fkGkLine.visible = false;
+      return;
+    }
+    this._fkGkPos[0] = x1; this._fkGkPos[1] = 1.0; this._fkGkPos[2] = z1;
+    this._fkGkPos[3] = x2; this._fkGkPos[4] = 1.2; this._fkGkPos[5] = z2;
+    this.fkGkLine.geometry.getAttribute('position').needsUpdate = true;
+    this.fkGkLine.geometry.setDrawRange(0, 2);
+    this.fkGkLine.visible = true;
   }
 
   setFkArc(points, count) {

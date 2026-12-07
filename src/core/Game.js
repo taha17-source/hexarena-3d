@@ -784,6 +784,23 @@ export class Game {
       if (Math.abs(x) > PITCH.HALF_W + PITCH.GOAL_DEPTH) break;
     }
     this.arena.setFkArc(buf, n);
+
+    // Kalecinin atlayış çizgisi: şutun kale çizgisini keseceği nokta
+    const goalX = Math.cos(yaw) >= 0 ? PITCH.HALF_W : -PITCH.HALF_W;
+    const dirX = Math.cos(yaw);
+    if (Math.abs(dirX) > 0.05) {
+      const tGoal = (goalX - b.x) / dirX;
+      if (tGoal > 0) {
+        let crossZ = b.z + Math.sin(yaw) * tGoal;
+        crossZ = Math.max(-PITCH.GOAL_HALF_W + 0.2, Math.min(PITCH.GOAL_HALF_W - 0.2, crossZ));
+        let gk = null;
+        for (let i = 0; i < 6; i++) {
+          const gp = this.physics.players[i];
+          if (gp.active && gp.isGK && gp.team !== this.physics.players[this.humanIndex].team) { gk = gp; break; }
+        }
+        if (gk) this.arena.setFkGkLine(gk.x, gk.z, goalX, crossZ, true);
+      }
+    }
   }
 
   _executeFkShot() {
@@ -842,6 +859,15 @@ export class Game {
       this.hud?.showFkAim?.(true);
       this.hud?.setFkPower?.(0.55);
       this._updateFkArc();
+    }
+
+    // Bot kullanan topu sürerek başlamaz: penaltıda şut, frikik/autta pas oynar
+    if (carrier && carrier.isBot) {
+      const bs = this.ai.botStates[b.carrierIndex];
+      if (bs) {
+        bs.restartPlay = kind === 'penalty' ? 'shoot'
+          : (kind === 'free-kick' || kind === 'goal-kick') ? 'pass' : null;
+      }
     }
   }
 

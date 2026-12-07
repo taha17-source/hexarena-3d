@@ -1233,8 +1233,18 @@ export class PhysicsWorld {
         if (opp.stunTimer > 0) continue;
         const dist = Math.hypot(p.x - opp.x, p.z - opp.z);
         if (dist < p.r + opp.r + 0.12) {
+          // Arkadan kayma (ceza sahası dışı) topu alsa bile fauldür; frikik sıklığını artırır.
+          const inOwnBoxNow = Math.abs(p.x) > PITCH.HALF_W - 9.5 && Math.abs(p.z) < 9.5 && (p.x * (p.team === MATCH.TEAM_BLUE ? -1 : 1) > 0);
+          let behindFoul = false;
+          if (b.carrierIndex === j && !inOwnBoxNow) {
+            const c = this.players[j];
+            const tsx = p.x - c.x;
+            const tsz = p.z - c.z;
+            const tsl = Math.hypot(tsx, tsz) || 1;
+            behindFoul = (c.facingX * tsx + c.facingZ * tsz) / tsl < -0.3;
+          }
           // Topa ulaşan kayma temizdir: faul stun'ı verme; top çalma ayrıca işlenir.
-          if (Math.hypot(b.x - p.x, b.z - p.z) <= PHYSICS.SLIDE_REACH) continue;
+          if (Math.hypot(b.x - p.x, b.z - p.z) <= PHYSICS.SLIDE_REACH && !behindFoul) continue;
           // Sert müdahale (topu ıskalayıp adama girdi): kurban 1sn yerde kalır.
           // Ceza sahası içindeyse penaltı, dışındaysa serbest vuruş (kayma başına bir kez).
           opp.stunTimer = 1.0;

@@ -18,6 +18,7 @@ const DIFFICULTY_CONFIGS = {
     aimJitter: 0.18,
     chipChance: 0,
     skillChance: 0,
+    slideChance: 0.05,
   },
   normal: {
     key: 'normal',
@@ -30,6 +31,7 @@ const DIFFICULTY_CONFIGS = {
     aimJitter: 0.07,
     chipChance: 0,
     skillChance: 0.15,
+    slideChance: 0.18,
   },
   legend: {
     key: 'legend',
@@ -42,6 +44,7 @@ const DIFFICULTY_CONFIGS = {
     aimJitter: 0.015,
     chipChance: 0.30,
     skillChance: 0.35,
+    slideChance: 0.35,
   },
 };
 
@@ -67,6 +70,7 @@ function createBotState() {
     aimZ: 0,
     sprint: false,
     pressHeld: false,
+    restartPlay: null,
     input: {
       moveX: 0,
       moveZ: 0,
@@ -132,6 +136,7 @@ export class TacticalAI {
       inp.chipPressed = false;
       inp.skillPressed = false;
       inp.loftThroughPressed = false;
+      bs.restartPlay = null;
     }
   }
 
@@ -370,6 +375,47 @@ export class TacticalAI {
       return;
     }
 
+    // Duran top kullanan bot sürerek başlamaz: penaltıda şut, frikikte/autta pas
+    if (bs.restartPlay) {
+      const play = bs.restartPlay;
+      bs.restartPlay = null;
+      if (play === 'shoot') {
+        let gkZ = 0;
+        for (let i = 0; i < 6; i++) {
+          const op = physics.players[i];
+          if (op.active && op.team !== p.team && op.isGK) { gkZ = op.z; break; }
+        }
+        const cornerZ = (gkZ > 0 ? -1 : 1) * (PITCH.GOAL_HALF_W - 0.8);
+        const dx = oppGoalX - p.x;
+        const dz = cornerZ - p.z;
+        const len = Math.hypot(dx, dz) || 1;
+        bs.aimX = dx / len;
+        bs.aimZ = dz / len;
+        bs.chargingShot = true;
+        bs.chargingFinesse = false;
+        bs.chargeTimer = 0;
+        bs.chargeTarget = 0.22;
+        inp.shootHeld = true;
+      } else {
+        const mateIdx = this._findBestOpenMate(physics, p, atkSign);
+        if (mateIdx >= 0) {
+          const mate = physics.players[mateIdx];
+          const dx = mate.x - p.x;
+          const dz = mate.z - p.z;
+          const len = Math.hypot(dx, dz) || 1;
+          bs.aimX = dx / len;
+          bs.aimZ = dz / len;
+          if (len > 18) inp.loftPressed = true;
+          else inp.passPressed = true;
+        } else {
+          bs.aimX = atkSign;
+          bs.aimZ = 0;
+          inp.loftPressed = true;
+        }
+      }
+      return;
+    }
+
     // Korner bölgesi: şut çekme, ceza sahasına havadan ortala
     if (Math.abs(Math.abs(p.x) - PITCH.HALF_W) < 4.5 && Math.abs(Math.abs(p.z) - PITCH.HALF_H) < 4.5 && bs.dribbleTimer > 0.25) {
       const tx2 = oppGoalX - atkSign * 9.5;
@@ -572,24 +618,31 @@ export class TacticalAI {
         
         // Sprint laterally to intersect zHit, clamped to goal width
         bs.targetX = ownGoalX + atkSign * 1.5; 
-        bs.targetZ = Math.max(-3.65, Math.min(3.65, predictedZHits));
+        bs.targetZ = Math.max(-4.0, Math.min(4.0, predictedZHits));
         bs.sprint = true;
         bs.pressHeld = true;
       } else if (b.carrierIndex !== -1) {
         const carrier = physics.players[b.carrierIndex];
         const distToCarrier = Math.hypot(carrier.x - p.x, carrier.z - p.z);
         
-        // 1v1 Rush: Aggressive close-down inside 9.5m
-        if (carrier.team !== p.team && distToCarrier < 9.5) {
+        // 1v1 Rush: yalnız kaleye çok yakınsa ve çizgiden fazla açılmadan
+        if (carrier.team !== p.team && distToCarrier < 5.5 && Math.abs(carrier.x - ownGoalX) < 9.0) {
           bs.targetX = carrier.x;
           bs.targetZ = carrier.z;
+          const rushLimitX = ownGoalX + atkSign * 4.5;
+          bs.targetX = atkSign > 0 ? Math.max(bs.targetX, rushLimitX) : Math.min(bs.targetX, rushLimitX);
           bs.sprint = true;
           bs.pressHeld = true;
         } else {
-          // Angle-bisector Arc Positioning
+          // Angle-bisector Arc Positioning (çizgiden en fazla 5.5-7m açılır)
           const bisectX = (b.x + ownGoalX) * 0.5;
           const bisectZ = b.z * 0.4;
-          bs.targetX = bisectX;
+          const maxOff = Math.abs(b.x - ownGoalX) < 16 ? 7.0 : 5.5;
+          const limX = ownGoalX + atkSign * maxOff;
+          const innerX = ownGoalX + atkSign * 1.2;
+          bs.targetX = atkSign > 0
+            ? Math.min(Math.max(bisectX, innerX), limX)
+            : Math.max(Math.min(bisectX, innerX), limX);
           bs.targetZ = Math.max(-3.1, Math.min(3.1, bisectZ));
           bs.sprint = Math.hypot(bs.targetX - p.x, bs.targetZ - p.z) > 2.2;
           bs.pressHeld = false;
@@ -662,6 +715,11 @@ export class TacticalAI {
       bs.targetZ = predZ;
       bs.sprint = distToBall > 3.2;
       bs.pressHeld = distToBall < 3.6;
+      // Akıllı kayma: topa yakınken ve şans uygunsa kayarak almaya git (kendi sahanda temkinli)
+      if (distToBall < 1.7 && p.slideCooldown <= 0 && p.slideTimer <= 0 && Math.random() < this.config.slideChance) {
+        const inOwnBox = Math.abs(p.x) > PITCH.HALF_W - 9.5 && Math.abs(p.z) < 9.5 && (p.x * (p.team === MATCH.TEAM_BLUE ? -1 : 1) > 0);
+        if (!inOwnBox || distToBall < 1.1) bs.input.shootJustPressed = true;
+      }
       const dx = b.x - p.x;
       const dz = b.z - p.z;
       const len = Math.hypot(dx, dz) || 1;
