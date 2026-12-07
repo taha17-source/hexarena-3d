@@ -86,6 +86,7 @@ function createBotState() {
       finesseJustReleased: false,
       chipPressed: false,
       skillPressed: false,
+      loftThroughPressed: false,
     },
   };
 }
@@ -130,6 +131,7 @@ export class TacticalAI {
       inp.finesseJustReleased = false;
       inp.chipPressed = false;
       inp.skillPressed = false;
+      inp.loftThroughPressed = false;
     }
   }
 
@@ -212,6 +214,7 @@ export class TacticalAI {
     inp.finesseJustReleased = false;
     inp.chipPressed = false;
     inp.skillPressed = false;
+    inp.loftThroughPressed = false;
 
     const cfg = this.config;
     const b = physics.ball;
@@ -333,6 +336,33 @@ export class TacticalAI {
         }
       }
       return;
+    }
+
+    // Korner bölgesi: şut çekme, ceza sahasına havadan ortala
+    if (Math.abs(Math.abs(p.x) - PITCH.HALF_W) < 4.5 && Math.abs(Math.abs(p.z) - PITCH.HALF_H) < 4.5 && bs.dribbleTimer > 0.25) {
+      const tx2 = oppGoalX - atkSign * 9.5;
+      const dx2 = tx2 - p.x;
+      const dz2 = -p.z;
+      const l2 = Math.hypot(dx2, dz2) || 1;
+      bs.aimX = dx2 / l2;
+      bs.aimZ = dz2 / l2;
+      inp.loftThroughPressed = true;
+      return;
+    }
+
+    // Taç çizgisi: topu sürme, hemen içeri pas ver
+    if (Math.abs(p.z) > PITCH.HALF_H - 2.5 && bs.dribbleTimer > 0.3) {
+      const mateIdx2 = this._findBestOpenMate(physics, p, atkSign);
+      if (mateIdx2 >= 0) {
+        const mate2 = physics.players[mateIdx2];
+        const dx3 = mate2.x - p.x;
+        const dz3 = mate2.z - p.z;
+        const l3 = Math.hypot(dx3, dz3) || 1;
+        bs.aimX = dx3 / l3;
+        bs.aimZ = dz3 / l3;
+        inp.passPressed = true;
+        return;
+      }
     }
 
     // Field player with ball: dribble toward goal or open lane

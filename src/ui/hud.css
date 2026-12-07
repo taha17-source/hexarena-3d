@@ -818,6 +818,23 @@ body.is-fullscreen .fullscreen-global-btn {
   backdrop-filter: blur(6px);
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
 }
+/* Kaydırma yön okları (gri, yazısız — PES tarzı) */
+.g-arrow {
+  position: absolute;
+  color: rgba(226, 232, 240, 0.8);
+  font-size: 15px;
+  font-weight: 800;
+  line-height: 1;
+  pointer-events: none;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.65);
+  z-index: 2;
+}
+.ga-up { top: -17px; left: 50%; transform: translateX(-50%); }
+.ga-down { bottom: -17px; left: 50%; transform: translateX(-50%); }
+.ga-right { right: -17px; top: 50%; transform: translateY(-50%); }
+.mobile-controls.mode-defense .mc-btn-shoot .g-arrow,
+.mobile-controls.mode-defense .mc-btn-pass .g-arrow { display: none; }
+
 .mc-btn .mc-icon { font-size: 18px; line-height: 1; }
 .mc-btn .mc-lbl { font-size: 9px; font-weight: 800; letter-spacing: 0.04em; }
 .mc-btn.active { transform: scale(0.92); filter: brightness(1.25); }
@@ -839,8 +856,7 @@ body.is-fullscreen .fullscreen-global-btn {
 .mobile-controls.mode-defense .mc-btn-shoot { border-color: #fb923c; background: rgba(194, 65, 12, 0.78); }
 .mobile-controls.mode-defense .mc-btn-pass { border-color: #60a5fa; background: rgba(30, 64, 175, 0.78); }
 .mobile-controls.mode-defense .mc-btn-through { border-color: #a78bfa; background: rgba(91, 33, 182, 0.78); }
-/* Savunmada tek ana buton BASKI: şut konumunda, büyük */
-.mobile-controls.mode-defense .mc-btn-pass { width: 80px; height: 80px; right: 4px; bottom: 4px; }
+/* Savunmada BASKI, KAYMA'nın (şut butonu) solunda normal konumunda kalır */
 
 /* Öğretici, antrenman paneli, mobil engelleme */
 html, body { overscroll-behavior: none; }

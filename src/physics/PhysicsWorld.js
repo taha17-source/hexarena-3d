@@ -601,7 +601,8 @@ export class PhysicsWorld {
         } else if (inp.chipPressed || inp.loftPressed || p.bufferedAction === 'chip' || p.bufferedAction === 'loft') {
           // ŞUT swipe-up (chip only) = deliberate chip shot; PAS swipe-up / both flags = situational chip-or-loft.
           const forceChip = (inp.chipPressed && !inp.loftPressed);
-          this._executeLoftOrChip(p, p.kickCharge, forceChip);
+          const forceLoft = (inp.loftPressed && !inp.chipPressed) || p.bufferedAction === 'loft';
+          this._executeLoftOrChip(p, p.kickCharge, forceChip, forceLoft);
           p.bufferedAction = '';
           p.kickCharge = 0;
         } else if (inp.powerPressed) {
@@ -698,7 +699,7 @@ export class PhysicsWorld {
             this._tryStandingTackle(p);
           }
           // Sliding tackle
-          if ((inp.shootJustPressed || inp.loftPressed) && p.slideCooldown <= 0 && p.slideTimer <= 0) {
+          if (inp.shootJustPressed && p.slideCooldown <= 0 && p.slideTimer <= 0) {
             this._startSlideTackle(p);
           }
           // Teammate press call
@@ -790,6 +791,7 @@ export class PhysicsWorld {
       if (i === p.index) continue;
       const mate = this.players[i];
       if (!mate.active || mate.team !== p.team) continue;
+      if (isThrough && mate.isGK) continue; // ara paslar kaleciye olmaz
 
       const dx = mate.x - p.x;
       const dz = mate.z - p.z;
@@ -936,13 +938,13 @@ export class PhysicsWorld {
     this._releaseBall(p, kx, kz, speed, PHYSICS.LOFT_VY * 1.05, 0, target.index, true, true);
   }
 
-  _executeLoftOrChip(p, charge = 0.25, forceChip = false) {
+  _executeLoftOrChip(p, charge = 0.25, forceChip = false, forceLoft = false) {
     const oppGoalX = p.team === MATCH.TEAM_BLUE ? PITCH.HALF_W : -PITCH.HALF_W;
     const distToGoal = Math.hypot(oppGoalX - p.x, p.z);
     const facingGoal = (oppGoalX - p.x) * p.aimX > 0;
     const c = Math.max(0, Math.min(1, charge));
 
-    if (forceChip || (distToGoal < 24.0 && facingGoal)) {
+    if (!forceLoft && (forceChip || (distToGoal < 24.0 && facingGoal))) {
       // PES chip shot: floats up over a rushing keeper and drops into the net
       const targetZ = Math.max(-3.2, Math.min(3.2, p.aimZ * 4.5));
       const dx = oppGoalX - p.x;
@@ -1619,6 +1621,14 @@ export class PhysicsWorld {
     if (preferredIdx >= 0 && this.players[preferredIdx] && this.players[preferredIdx].active && this.players[preferredIdx].team === team) {
       idx = preferredIdx;
     } else {
+      // İnsan yakınsa restartı o kullansın (taç/korner kontrolü oyuncuda)
+      for (let i = 0; i < 6; i++) {
+        const hp = this.players[i];
+        if (hp.active && hp.isHuman && hp.team === team && Math.hypot(hp.x - x, hp.z - z) < 16.0) {
+          idx = i;
+          break;
+        }
+      }
       let bestNonGk = -1;
       let bestNonGkDist = 1e9;
       let bestAny = -1;
@@ -1636,7 +1646,7 @@ export class PhysicsWorld {
           bestNonGk = i;
         }
       }
-      idx = bestNonGk >= 0 ? bestNonGk : bestAny;
+      if (idx < 0) idx = bestNonGk >= 0 ? bestNonGk : bestAny;
     }
 
     b.vx = 0;
@@ -1686,7 +1696,7 @@ export class PhysicsWorld {
         recvTeam = lastTeam === MATCH.TEAM_BLUE ? MATCH.TEAM_RED : MATCH.TEAM_BLUE;
       }
       const spotX = Math.max(-PITCH.HALF_W + 2, Math.min(PITCH.HALF_W - 2, b.x));
-      const spotZ = (b.z > 0 ? 1 : -1) * (PITCH.HALF_H - 0.9);
+      const spotZ = (b.z > 0 ? 1 : -1) * (PITCH.HALF_H - 0.35);
       this._restartWithBall(recvTeam, spotX, spotZ, -1);
       this._emit('onSetPiece', spotX, 0, spotZ, 1, 0, recvTeam, -1, -1, false, false, false, 'throw-in');
       return;

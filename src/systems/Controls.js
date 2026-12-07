@@ -206,11 +206,11 @@ export class Controls {
     };
 
     if (isDef) {
-      // Defense: tek aksiyon butonu BASKI (basılı tut = baskı, dokun = müdahale,
-      // yukarı kaydır = kayarak müdahale). PRES çağrısı ve ayrı MÜDAHALE kalktı.
+      // Defense: BASKI = normal press/müdahale; KAYMA = ayrı düşüren/faullü kayma tuşu.
+      setBtn(d.btnShoot, '🦶', 'KAYMA');
       setBtn(d.btnPass, '🛡️', 'BASKI');
       setBtn(d.btnSprint, '🏃', 'DEPAR');
-      d.btnShoot?.classList.add('hidden');
+      d.btnShoot?.classList.remove('hidden');
       d.btnFinesse?.classList.add('hidden');
       d.btnThrough?.classList.add('hidden');
     } else {
@@ -453,10 +453,9 @@ export class Controls {
           haptic(18);
         }
       } else if (ev.pointerId === this._passPointerId) {
-        // PAS swipe up = Yüksek (Chip / lofted pass)
+        // PAS swipe up = Havadan pas (her zaman loft, aşırtma şutu değil)
         if (!this._passSwipedUp && this._passStartY - ev.clientY > 36) {
           this._passSwipedUp = true;
-          this.state.chipPressed = true;
           this.state.loftPressed = true;
           haptic(18);
         }
