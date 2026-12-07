@@ -407,6 +407,184 @@ export class Game {
     this._beginCountdown();
   }
 
+  startPractice(opts = {}) {
+    unlockAudio();
+    this._applySettings(opts);
+    this._drill = null;
+    this.hud?.hideDrill?.();
+    this._practice = null;
+    this.hud?.showPractice?.(false);
+    this._endFkAim();
+    const kind = opts.kind === 'pen' || opts.kind === 'gk' ? opts.kind : 'fk';
+    this.isOnline = false;
+    this.isHost = true;
+    this.freePlay = true;
+    this.humanIndex = kind === 'gk' ? 2 : 0;
+    this._practice = {
+      kind,
+      spotIdx: 0,
+      shots: 0,
+      goals: 0,
+      saves: 0,
+      scored: false,
+      state: 'aim',
+      timer: 0,
+      prevCarrier: -1,
+      takerTeam: kind === 'gk' ? MATCH.TEAM_RED : MATCH.TEAM_BLUE,
+    };
+    for (let i = 0; i < 6; i++) {
+      const pl = this.physics.players[i];
+      pl.active = true;
+      pl.isHuman = i === this.humanIndex;
+      pl.isBot = i !== this.humanIndex;
+      pl.netId = null;
+      pl.stunTimer = 0;
+      pl.trapLockTimer = 0;
+      pl.slideTimer = 0;
+      pl.slideCooldown = 0;
+      pl.contestCooldown = 0;
+      pl.skillCooldown = 0;
+      pl.skillTimer = 0;
+      pl.kickCharge = 0;
+      pl.hasBall = false;
+    }
+    this.physics.resetMatch(false);
+    this.physics.freePlay = true;
+    // resetMatch bayrakları ezip humanIndex'i bozmasın diye yeniden işaretle
+    for (let i = 0; i < 6; i++) {
+      const pl = this.physics.players[i];
+      pl.active = true;
+      pl.isHuman = i === this.humanIndex;
+      pl.isBot = i !== this.humanIndex;
+    }
+    this.ai.reset();
+    this.paused = false;
+    this.clockRemaining = 0;
+    this.phase = 'playing';
+    this.controls.setEnabled(true);
+    this.hud?.hidePostMatch?.();
+    this.hud?.hideGoalBanner?.();
+    this.hud?.hideCountdown?.();
+    this.hud?.setRoomCode?.('');
+    this.hud?.showLobby?.(false);
+    this.hud?.showAuth?.(false);
+    this.hud?.showHud?.(true);
+    this.hud?.showPractice?.(true);
+    this.hud?.setScore?.(0, 0);
+    this.hud?.setClock?.(0, { goldenGoal: false, phaseLabel: 'ANTRENMAN' });
+    this._setupPracticeSpot();
+    this.arena.syncPlayerLabels(this.physics.players);
+  }
+
+  _setupPracticeSpot() {
+    const pr = this._practice;
+    if (!pr) return;
+    const P = this.physics.players;
+    const setP = (i, x, z, fx, fz, bot) => {
+      const pl = P[i];
+      pl.x = x; pl.z = z; pl.vx = 0; pl.vz = 0;
+      pl.facingX = fx; pl.facingZ = fz;
+      pl.stunTimer = 0; pl.trapLockTimer = 0; pl.slideTimer = 0; pl.hasBall = false;
+      if (bot !== undefined) pl.isBot = bot;
+    };
+    const FK_SPOTS = [[16, -6], [19, 7], [13, 0], [22, -10], [18, 4]];
+    const GK_FK_SPOTS = [[-16, 6], [-19, -7], [-13, 0], [-22, 10], [-18, -4]];
+    let spotX = 0;
+    let spotZ = 0;
+    let takerIdx = 0;
+    if (pr.kind === 'pen') {
+      spotX = 23.4; spotZ = 0; takerIdx = 0;
+      setP(0, spotX - 0.9, 0, 1, 0);
+      setP(5, 28.6, 0, -1, 0, true);
+      setP(3, 12, -6, -1, 0, true);
+      setP(4, 12, 6, -1, 0, true);
+      setP(1, 8, 10, 1, 0, true);
+      setP(2, -26.8, 0, 1, 0, true);
+    } else if (pr.kind === 'gk') {
+      const s = GK_FK_SPOTS[pr.spotIdx % GK_FK_SPOTS.length];
+      spotX = s[0]; spotZ = s[1]; takerIdx = 3;
+      setP(3, spotX + 0.9, spotZ, -1, 0, true);
+      setP(2, -28.6, 0, 1, 0, false);
+      setP(1, spotX - 3.4, spotZ - 0.85, 1, 0, false);
+      setP(0, spotX - 3.4, spotZ + 0.85, 1, 0, false);
+      setP(5, 26.8, 0, -1, 0, true);
+      setP(4, 10, -8, -1, 0, true);
+    } else {
+      const s = FK_SPOTS[pr.spotIdx % FK_SPOTS.length];
+      spotX = s[0]; spotZ = s[1]; takerIdx = 0;
+      setP(0, spotX - 0.9, spotZ, 1, 0);
+      setP(5, 28.6, 0, -1, 0, true);
+      setP(3, spotX + 3.4, spotZ - 0.85, -1, 0, false);
+      setP(4, spotX + 3.4, spotZ + 0.85, -1, 0, false);
+      setP(1, 8, 10, 1, 0, true);
+      setP(2, -26.8, 0, 1, 0, true);
+    }
+    const taker = P[takerIdx];
+    const b = this.physics.ball;
+    b.x = taker.x + taker.facingX * 0.7;
+    b.z = taker.z + taker.facingZ * 0.7;
+    b.y = 0; b.vx = 0; b.vy = 0; b.vz = 0; b.spinY = 0;
+    b.carrierIndex = takerIdx;
+    b.shotStyle = '';
+    b.lastPassTeam = '';
+    taker.hasBall = true;
+    this.physics.lastTouchIndex = takerIdx;
+    this.physics.intendedReceiverIndex = -1;
+    this.physics.goalLocked = false;
+    this.physics.scoreBlue = 0;
+    this.physics.scoreRed = 0;
+    pr.state = 'aim';
+    pr.scored = false;
+    pr.prevCarrier = takerIdx;
+    this.phase = 'playing';
+    this._updatePracticeInfo();
+    const pauseKind = pr.kind === 'pen' ? 'penalty' : 'free-kick';
+    this._beginRestartPause(pauseKind);
+    if (pr.kind === 'gk') {
+      const bs = this.ai.botStates[takerIdx];
+      if (bs) bs.restartPlay = 'shoot';
+    }
+  }
+
+  _updatePracticeInfo() {
+    const pr = this._practice;
+    if (!pr) return;
+    const txt = pr.kind === 'gk'
+      ? `🧤 Kurtarış ${pr.saves}/${pr.shots}`
+      : `⚽ Gol ${pr.goals}/${pr.shots}`;
+    this.hud?.setPracticeInfo?.(txt);
+  }
+
+  nextPracticeSetup() {
+    const pr = this._practice;
+    if (!pr) return;
+    pr.spotIdx++;
+    this._setupPracticeSpot();
+  }
+
+  _pollPractice(dt) {
+    const pr = this._practice;
+    if (!pr) return;
+    const b = this.physics.ball;
+    if (pr.state === 'aim') {
+      if (pr.prevCarrier !== -1 && b.carrierIndex === -1) {
+        pr.state = 'flight';
+        pr.timer = 2.4;
+        pr.shots++;
+        this._updatePracticeInfo();
+      }
+    } else if (pr.state === 'flight') {
+      pr.timer -= dt;
+      if (pr.timer <= 0 && this.phase === 'playing') {
+        if (pr.kind === 'gk' && !pr.scored) pr.saves++;
+        this._updatePracticeInfo();
+        pr.spotIdx++;
+        this._setupPracticeSpot();
+      }
+    }
+    pr.prevCarrier = b.carrierIndex;
+  }
+
   startFreePlay(opts = {}) {
     unlockAudio();
     this._drill = null;
@@ -519,6 +697,8 @@ export class Game {
     this.hud?.hidePostMatch?.();
     this._drill = null;
     this.hud?.hideDrill?.();
+    this._practice = null;
+    this.hud?.showPractice?.(false);
     this._endFkAim();
     this.hud?.showHud?.(false);
     this.hud?.showLobby?.(true);
@@ -895,6 +1075,17 @@ export class Game {
     Sfx.whistle('goal');
     Sfx.crowd('goal');
 
+    if (this._practice) {
+      this._practice.scored = ev.team === this._practice.takerTeam;
+      if (this._practice.scored) this._practice.goals++;
+      this.hud?.showToast?.(this._practice.scored ? `⚽ GOL! ${ev.speedKmh} km/sa` : '🥅 Gol yendi', this._practice.scored ? 'success' : 'error', 1800);
+      this._updatePracticeInfo();
+      this.phase = 'goal';
+      this.goalTimer = 1.4;
+      this.lastScoringTeam = ev.team;
+      return;
+    }
+
     if (this.freePlay) {
       this.hud?.showToast?.(`⚽ GOL! ${ev.speedKmh} km/sa`, 'success', 1800);
       this.phase = 'goal';
@@ -1270,6 +1461,8 @@ export class Game {
 
   _syncHud(dt) {
     if (!this.hud) return;
+
+    if (this._practice) this._pollPractice(dt);
 
     // Antrenman görevi ilerlemesi (serbest oyunda ilk sefer)
     if (this._drill) {

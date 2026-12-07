@@ -187,6 +187,21 @@ const hud = new HUD({
   onFkPower(power) {
     game?.setFkPower?.(power);
   },
+
+  onPractice(kind) {
+    netClient?.leaveRoom();
+    game?.startPractice({ ...hud.getSettings(), kind });
+  },
+
+  onPracticeNext() {
+    game?.nextPracticeSetup?.();
+  },
+
+  onPracticeExit() {
+    netClient?.leaveRoom();
+    hud.showRoomLobby(null, null);
+    game?.leaveMatch();
+  },
 });
 
 netClient = new NetClient({

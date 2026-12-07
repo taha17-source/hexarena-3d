@@ -77,6 +77,14 @@
       <div id="drillSteps" class="drill-steps"></div>
     </div>
 
+    <div id="practicePanel" class="drill-panel hidden" style="pointer-events:auto;top:auto;bottom:118px">
+      <div class="drill-head" id="practiceInfo">🎯 ANTRENMAN</div>
+      <div class="pm-actions">
+        <button id="btnPracticeNext" type="button" class="btn-secondary btn-sm">⏭ Sonraki</button>
+        <button id="btnPracticeExit" type="button" class="btn-danger btn-sm">🚪 Çıkış</button>
+      </div>
+    </div>
+
     <div id="toastArea" class="toast-area" aria-live="polite"></div>
 
     <div id="countdownOverlay" class="countdown-overlay hidden">
@@ -209,6 +217,12 @@
             <input id="inputRoomCode" class="esports-input room-code-input mono" type="text" maxlength="5" placeholder="ODA KODU (5 HARF)" autocapitalize="characters" autocomplete="off" />
             <button id="btnJoinRoom" class="btn-secondary" type="button">🔑 KODLA GİR</button>
             <button id="btnFreePlay" class="btn-secondary" type="button">🎯 ANTRENMAN</button>
+          </div>
+
+          <div class="room-join-row">
+            <button id="btnPracticeFk" class="btn-secondary" type="button">🎯 Frikik Çalış</button>
+            <button id="btnPracticePen" class="btn-secondary" type="button">🥅 Penaltı Çalış</button>
+            <button id="btnPracticeGk" class="btn-secondary" type="button">🧤 Kaleci Çalış</button>
           </div>
 
           <div class="lobby-selectors">

@@ -121,6 +121,13 @@ export class HUD {
       fkPowerWrap: $('fkPowerWrap'),
       fkPowerFill: $('fkPowerFill'),
       fkPowerPct: $('fkPowerPct'),
+      practicePanel: $('practicePanel'),
+      practiceInfo: $('practiceInfo'),
+      btnPracticeNext: $('btnPracticeNext'),
+      btnPracticeExit: $('btnPracticeExit'),
+      btnPracticeFk: $('btnPracticeFk'),
+      btnPracticePen: $('btnPracticePen'),
+      btnPracticeGk: $('btnPracticeGk'),
 
       toastArea: $('toastArea'),
       countdownOverlay: $('countdownOverlay'),
@@ -551,6 +558,27 @@ export class HUD {
       this.handlers.onHowToPractice?.();
     });
 
+    const bindPractice = (el, kind) => {
+      el?.addEventListener('click', () => {
+        unlockAudio();
+        Sfx.click();
+        this.handlers.onPractice?.(kind);
+      });
+    };
+    bindPractice(e.btnPracticeFk, 'fk');
+    bindPractice(e.btnPracticePen, 'pen');
+    bindPractice(e.btnPracticeGk, 'gk');
+
+    e.btnPracticeNext?.addEventListener('click', () => {
+      Sfx.click();
+      this.handlers.onPracticeNext?.();
+    });
+
+    e.btnPracticeExit?.addEventListener('click', () => {
+      Sfx.click();
+      this.handlers.onPracticeExit?.();
+    });
+
     // Frikik güç çubuğu: dikey sürükle, güç ayarlansın
     const fkWrap = e.fkPowerWrap;
     if (fkWrap) {
@@ -708,6 +736,14 @@ export class HUD {
     if (this._el.drillPanel.classList.contains('hidden')) {
       this._el.drillPanel.classList.remove('hidden');
     }
+  }
+
+  showPractice(on) {
+    this._el.practicePanel?.classList.toggle('hidden', !on);
+  }
+
+  setPracticeInfo(txt) {
+    if (this._el.practiceInfo) this._el.practiceInfo.textContent = txt;
   }
 
   showFkAim(on) {
