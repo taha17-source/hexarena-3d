@@ -718,6 +718,8 @@ export class Game {
     }
 
     // Physics fixed-step accumulator (120Hz)
+    let didPhysicsStep = false;
+    let sentNetInput = false;
     if (!this.paused && (this.isHost || !this.isOnline)) {
       const canStepPhysics =
         this.phase === 'lobby' ||
@@ -752,6 +754,7 @@ export class Game {
           }
 
           this.physics.step(PHYSICS.FIXED_DT, this.phase !== 'goal');
+          didPhysicsStep = true;
         }
       }
     }
@@ -786,12 +789,17 @@ export class Game {
           this._netInputOut.finesseJustReleased = st.finesseJustReleased;
           this._netInputOut.sprintHeld = st.sprintHeld;
           this.netClient.sendInput(this._netInputOut);
+          sentNetInput = true;
         }
       }
     }
 
-    // Clear one-frame edge triggers AFTER physics and net input copied them
-    this.controls.consumeFrameEvents();
+    // Clear one-frame edge triggers AFTER physics and net input copied them.
+    // 120/144Hz ekranda bazı karelerde fizik adımı çalışmaz; bayrakları o
+    // karede silmek F/pas/şut basışlarını yutuyordu. Yalnız adım atıldıysa sil.
+    if (didPhysicsStep || sentNetInput || this.paused) {
+      this.controls.consumeFrameEvents();
+    }
 
     // Update 3D Scene & Render with GPU timing governor
     const alpha = this.paused ? 1 : this._accumulator / PHYSICS.FIXED_DT;

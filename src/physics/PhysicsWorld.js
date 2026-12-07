@@ -561,11 +561,9 @@ export class PhysicsWorld {
           this._executeThroughBall(p);
           p.bufferedAction = '';
           p.kickCharge = 0;
-        } else if (inp.chipPressed || p.bufferedAction === 'chip') {
-          this._executeLoftOrChip(p, p.kickCharge, true);
-          p.bufferedAction = '';
-          p.kickCharge = 0;
-        } else if (inp.loftPressed || p.bufferedAction === 'loft') {
+        } else if (inp.chipPressed || inp.loftPressed || p.bufferedAction === 'chip' || p.bufferedAction === 'loft') {
+          // F hem chip hem loft set ediyor: karar mesafe/açıya göre içeride verilir.
+          // (Eski halinde her F basışı her mesafeden kaleye aşırtma şutu gidiyordu.)
           this._executeLoftOrChip(p, p.kickCharge, false);
           p.bufferedAction = '';
           p.kickCharge = 0;
@@ -689,6 +687,8 @@ export class PhysicsWorld {
       if (b.carrierIndex >= 0) {
         const carrier = this.players[b.carrierIndex];
         if (carrier.team === p.team) return;
+        // Az önce kayarak topu alan oyuncu kısa süre korunur (anında geri çalma yok)
+        if (carrier.contestCooldown > 0) return;
         carrier.stunTimer = PHYSICS.STEAL_STUN_SEC;
         carrier.trapLockTimer = 0.55;
         carrier.hasBall = false;
@@ -1063,6 +1063,8 @@ export class PhysicsWorld {
         if (opp.stunTimer > 0) continue;
         const dist = Math.hypot(p.x - opp.x, p.z - opp.z);
         if (dist < p.r + opp.r + 0.12) {
+          // Topa ulaşan kayma temizdir: faul stun'ı verme; top çalma ayrıca işlenir.
+          if (Math.hypot(b.x - p.x, b.z - p.z) <= PHYSICS.SLIDE_REACH) continue;
           opp.stunTimer = 0.65;
           opp.contestCooldown = Math.max(opp.contestCooldown, 0.9);
           // Penalty area check (box size approx 16.5m deep, width defined by HALF_H)
@@ -1171,21 +1173,31 @@ export class PhysicsWorld {
         const dist = Math.hypot(dx, dz);
 
         if (p.slideTimer > 0 && dist <= PHYSICS.SLIDE_REACH) {
+          // Temiz kayma: top doğrudan kayan oyuncuda kalır (PES tarzı top alma).
           carrier.stunTimer = PHYSICS.STEAL_STUN_SEC;
           carrier.trapLockTimer = 0.55;
+          // Eski taşıyıcı geriye savrulur ve kısa süre geri dürtemez; alan açılır.
+          carrier.vx += p.slideDirX * 3.2;
+          carrier.vz += p.slideDirZ * 3.2;
+          carrier.contestCooldown = Math.max(carrier.contestCooldown, 0.85);
+          // Kazanan da kısa süre korunur: ayakta müdahale / dürtme hemen geri alamaz
+          p.contestCooldown = Math.max(p.contestCooldown, 0.85);
           carrier.hasBall = false;
-          b.carrierIndex = -1;
-          p.trapLockTimer = 0.16;
-          b.vx = p.slideDirX * 9.5;
-          b.vz = p.slideDirZ * 9.5;
+          p.hasBall = true;
+          p.trapLockTimer = 0;
+          b.carrierIndex = p.index;
+          b.vx = p.vx * 0.4;
+          b.vz = p.vz * 0.4;
+          b.vy = 0;
+          b.spinY = 0;
           b.shotStyle = '';
-          this._recordTouch(p, false, p.slideDirX, p.slideDirZ, 9.5);
+          this._recordTouch(p, false, p.slideDirX, p.slideDirZ, Math.hypot(p.vx, p.vz));
           this._emit('onTackle', b.x, 0.25, b.z, 0.9, 0, p.team, p.index, -1, false, false, false);
           break;
         }
 
         // Front-foot contest: actual body-to-ball contact pokes it loose
-        if (dist < p.r + b.r + 0.08 && p.stunTimer <= 0 && p.contestCooldown <= 0) {
+        if (dist < p.r + b.r + 0.08 && p.stunTimer <= 0 && p.contestCooldown <= 0 && carrier.contestCooldown <= 0) {
           const inv = dist > 1e-5 ? 1 / dist : 0;
           const nx = dx * inv;
           const nz = dz * inv;
@@ -1264,12 +1276,25 @@ export class PhysicsWorld {
       reachY = offLine <= 2.4 ? 2.40 : 1.52;
     }
 
-    // Sliding tackle poke on loose ball
+    // Sliding tackle on loose ball: slow ball -> take possession, fast ball -> poke away
     if (p.slideTimer > 0 && dist <= PHYSICS.SLIDE_REACH && b.y < 1.2) {
-      b.vx = p.slideDirX * 11.5;
-      b.vz = p.slideDirZ * 11.5;
-      b.shotStyle = '';
-      this._recordTouch(p, false, p.slideDirX, p.slideDirZ, 11.5);
+      const looseSpd = Math.hypot(b.vx, b.vz);
+      if (looseSpd <= 15.0 && p.stunTimer <= 0) {
+        b.carrierIndex = p.index;
+        p.hasBall = true;
+        b.y = 0;
+        b.vy = 0;
+        b.spinY = 0;
+        b.shotStyle = '';
+        b.lastPassTeam = '';
+        this.intendedReceiverIndex = -1;
+        this._recordTouch(p, false, p.facingX, p.facingZ, looseSpd);
+      } else {
+        b.vx = p.slideDirX * 11.5;
+        b.vz = p.slideDirZ * 11.5;
+        b.shotStyle = '';
+        this._recordTouch(p, false, p.slideDirX, p.slideDirZ, 11.5);
+      }
       this._emit('onTackle', b.x, 0.25, b.z, 0.8, 0, p.team, p.index, -1, false, false, false);
       return;
     }

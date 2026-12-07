@@ -342,8 +342,11 @@ export class TacticalAI {
     bs.aimX = gx / gLen;
     bs.aimZ = gz / gLen;
 
-    // 1. Shoot if within scoring range and angle is clean
-    if (distToOppGoal < 19.5 && bs.dribbleTimer > cfg.dribbleHoldMin && !bs.chargingShot) {
+    // 1. Shoot if within scoring range and angle is clean.
+    // Final third'de savunma topu anında dürttüğü için bekleme süresi kısalır;
+    // aksi halde taşıyıcı şut fırsatı bulamadan topu kaybedip pas döngüsüne girer.
+    const holdNeed = distToOppGoal < 16.0 ? Math.min(cfg.dribbleHoldMin, 0.12) : cfg.dribbleHoldMin;
+    if (distToOppGoal < 19.5 && bs.dribbleTimer > holdNeed && !bs.chargingShot) {
       const absZ = Math.abs(p.z);
       const isWide = absZ > 3.2;
 
@@ -386,7 +389,10 @@ export class TacticalAI {
       bs.chargingShot = true;
       bs.chargingFinesse = isWide;
       bs.chargeTimer = 0;
-      bs.chargeTarget = Math.min(0.42, 0.14 + cfg.shotCharge * 0.28);
+      // Close range: release fast before a defender pokes the ball away.
+      bs.chargeTarget = distToOppGoal < 10.0 ? 0.16
+        : distToOppGoal < 16.0 ? 0.24
+        : Math.min(0.42, 0.14 + cfg.shotCharge * 0.28);
       if (bs.chargingFinesse) {
         inp.finesseHeld = true;
         inp.shootHeld = false;
@@ -398,21 +404,40 @@ export class TacticalAI {
     }
 
     let nearestOppDist = 1e9;
+    let nearestOppX = 0;
+    let nearestOppZ = 0;
     for (let i = 0; i < 6; i++) {
       const opp = physics.players[i];
       if (!opp.active || opp.team === p.team) continue;
       const d = Math.hypot(opp.x - p.x, opp.z - p.z);
-      if (d < nearestOppDist) nearestOppDist = d;
+      if (d < nearestOppDist) { nearestOppDist = d; nearestOppX = opp.x; nearestOppZ = opp.z; }
     }
 
-    if ((nearestOppDist < 3.4 || bs.dribbleTimer > 1.2) && bs.dribbleTimer > cfg.dribbleHoldMin) {
+    // Pas ancak baskı altındayken veya uzun süre sıkışınca düşünülür.
+    // (Eski kural: 1.2sn sürünce baskısız bile pas -> geriye pas döngüsü.)
+    const pressured = nearestOppDist < 3.4;
+    const stuckLong = bs.dribbleTimer > 1.6;
+    if ((pressured || stuckLong) && bs.dribbleTimer > cfg.dribbleHoldMin) {
       const mateIdx = this._findBestOpenMate(physics, p, atkSign);
-      if (mateIdx >= 0 && Math.random() < cfg.passChance) {
-        const mate = physics.players[mateIdx];
+      const mate = mateIdx >= 0 ? physics.players[mateIdx] : null;
+      const progress = mate ? (mate.x - p.x) * atkSign : -999;
+      const emergency = nearestOppDist < 1.7;
+      if (mate && progress < -0.5 && !emergency) {
+        // En iyi seçenek geriye pas: topu geri verme, baskıdan kaçıp sür.
+        const awayX = p.x - nearestOppX;
+        const awayZ = p.z - nearestOppZ;
+        const awayLen = Math.hypot(awayX, awayZ) || 1;
+        const escX = (awayX / awayLen) * 0.65 + atkSign * 0.75;
+        const escZ = (awayZ / awayLen) * 0.65 + (goalTargetZ - p.z) * 0.06;
+        const escLen = Math.hypot(escX, escZ) || 1;
+        bs.targetX = Math.max(-PITCH.HALF_W + 2, Math.min(PITCH.HALF_W - 2, p.x + (escX / escLen) * 5.0));
+        bs.targetZ = Math.max(-PITCH.HALF_H + 2, Math.min(PITCH.HALF_H - 2, p.z + (escZ / escLen) * 5.0));
+        bs.sprint = true;
+      } else if (mateIdx >= 0 && Math.random() < cfg.passChance) {
         const dx = mate.x - p.x;
         const dz = mate.z - p.z;
         const len = Math.hypot(dx, dz) || 1;
-        
+
         if (this._isPassLaneClear(physics, {x: p.x, z: p.z}, {x: mate.x, z: mate.z})) {
           bs.aimX = dx / len;
           bs.aimZ = dz / len;
@@ -561,7 +586,17 @@ export class TacticalAI {
       const dist = Math.hypot(m.x - p.x, m.z - p.z);
       if (dist < 2.5) continue;
 
-      let score = (m.x - p.x) * atkSign * 0.22 - dist * 0.05;
+      const progress = (m.x - p.x) * atkSign;
+      // Gerçek açıklık: arkadaşın etrafındaki en yakın rakibe uzaklık
+      let openness = 8;
+      for (let j = 0; j < 6; j++) {
+        const op = physics.players[j];
+        if (!op.active || op.team === p.team) continue;
+        const od = Math.hypot(op.x - m.x, op.z - m.z);
+        if (od < openness) openness = od;
+      }
+      let score = progress * 0.35 - dist * 0.03 + openness * 0.22;
+      if (progress < -2.0) score -= 1.4; // geriye pası caydır (döngü önleme)
       if (m.isHuman) score += 2.2; // prioritize passing to human captain
       if (m.aiRole === 'GK') score -= 3.0;
       if (score > bestScore) {
