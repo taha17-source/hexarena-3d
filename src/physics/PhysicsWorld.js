@@ -37,6 +37,8 @@ function createInputSlot() {
     skillPressed: false,
     powerPressed: false,
     loftThroughPressed: false,
+    divePressed: false,
+    diveUp: false,
   };
 }
 
@@ -85,6 +87,9 @@ function createPlayer(index) {
     prevPressHeld: false,
     skillCooldown: 0,
     skillTimer: 0,
+    diveTimer: 0,
+    diveCooldown: 0,
+    diveUpNow: false,
     chaseBallTimer: 0,
     passCallTimer: 0,
     passCallType: '', // Pro-Clubs call: 'pass' | 'through' | 'loft' | 'shoot'
@@ -255,6 +260,8 @@ export class PhysicsWorld {
     if (src.skillPressed) dst.skillPressed = true;
     if (src.powerPressed) dst.powerPressed = true;
     if (src.loftThroughPressed) dst.loftThroughPressed = true;
+    if (src.divePressed) dst.divePressed = true;
+    dst.diveUp = Boolean(src.diveUp);
   }
 
   resetMatch(freePlay = false) {
@@ -347,6 +354,9 @@ export class PhysicsWorld {
       p.slideCooldown = 0;
       p.skillCooldown = 0;
       p.skillTimer = 0;
+      p.diveTimer = 0;
+      p.diveCooldown = 0;
+      p.diveUpNow = false;
       p.tackleCooldown = 0;
       p.contestCooldown = 0;
       p.prevPressHeld = false;
@@ -379,6 +389,8 @@ export class PhysicsWorld {
       inp.skillPressed = false;
       inp.powerPressed = false;
       inp.loftThroughPressed = false;
+      inp.divePressed = false;
+      inp.diveUp = false;
     }
   }
 
@@ -470,6 +482,8 @@ export class PhysicsWorld {
       inp.skillPressed = false;
       inp.powerPressed = false;
       inp.loftThroughPressed = false;
+      inp.divePressed = false;
+      inp.diveUp = false;
     }
 
     // 5. Goal check & flush queued callbacks (onGoal, onKick, onPassConfirmed, etc.)
@@ -496,6 +510,8 @@ export class PhysicsWorld {
       if (p.slideCooldown > 0) p.slideCooldown = Math.max(0, p.slideCooldown - dt);
       if (p.skillCooldown > 0) p.skillCooldown = Math.max(0, p.skillCooldown - dt);
       if (p.skillTimer > 0) p.skillTimer = Math.max(0, p.skillTimer - dt);
+      if (p.diveTimer > 0) p.diveTimer = Math.max(0, p.diveTimer - dt);
+      if (p.diveCooldown > 0) p.diveCooldown = Math.max(0, p.diveCooldown - dt);
       if (p.tackleCooldown > 0) p.tackleCooldown = Math.max(0, p.tackleCooldown - dt);
       if (p.contestCooldown > 0) p.contestCooldown = Math.max(0, p.contestCooldown - dt);
       if (p.chaseBallTimer > 0) p.chaseBallTimer = Math.max(0, p.chaseBallTimer - dt);
@@ -580,6 +596,22 @@ export class PhysicsWorld {
       const finesseReleased = inp.finesseJustReleased || (finesseHeld && shootReleased);
       p.shootHeld = shootHeld;
       p.prevShootHeld = shootHeld;
+
+      // Kaleci atlayışı: yana patlama + erişim artışı (yukarı/aşağı seçimli)
+      if (!p.hasBall && p.isGK && inp.divePressed && p.diveCooldown <= 0 && p.stunTimer <= 0) {
+        const dmLen = Math.hypot(inp.moveX, inp.moveZ);
+        let ddx = p.facingX;
+        let ddz = p.facingZ;
+        if (dmLen > 0.1) { ddx = inp.moveX / dmLen; ddz = inp.moveZ / dmLen; }
+        const upDive = Boolean(inp.diveUp);
+        p.vx += ddx * (upDive ? 5.5 : 9.5);
+        p.vz += ddz * (upDive ? 5.5 : 9.5);
+        p.diveTimer = 0.35;
+        p.diveCooldown = 0.9;
+        p.diveUpNow = upDive;
+        p.kickAnim = 1.0;
+        this._emit('onSkill', p.x, 0.6, p.z, 0.5, 0, p.team, p.index, -1, false, false, false);
+      }
 
       if (p.hasBall) {
         // Player HAS the ball -> execute PES attacking actions immediately!
@@ -1486,7 +1518,8 @@ export class PhysicsWorld {
       return;
     }
 
-    const trapDist = p.r + b.r + PHYSICS.CONTROL_REACH;
+    if (p.diveTimer > 0) reachY = p.diveUpNow ? 3.05 : 1.95;
+    const trapDist = p.r + b.r + PHYSICS.CONTROL_REACH + (p.diveTimer > 0 && !p.diveUpNow ? 0.3 : 0);
     const blockDist = p.isGK ? p.r + b.r + 0.16 : p.r + b.r;
     if (dist > Math.max(trapDist, blockDist) || b.y > reachY) return;
     

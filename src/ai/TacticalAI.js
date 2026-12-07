@@ -19,6 +19,7 @@ const DIFFICULTY_CONFIGS = {
     chipChance: 0,
     skillChance: 0,
     slideChance: 0.05,
+    diveChance: 0.3,
   },
   normal: {
     key: 'normal',
@@ -32,6 +33,7 @@ const DIFFICULTY_CONFIGS = {
     chipChance: 0,
     skillChance: 0.15,
     slideChance: 0.18,
+    diveChance: 0.55,
   },
   legend: {
     key: 'legend',
@@ -45,6 +47,7 @@ const DIFFICULTY_CONFIGS = {
     chipChance: 0.30,
     skillChance: 0.35,
     slideChance: 0.35,
+    diveChance: 0.8,
   },
 };
 
@@ -91,6 +94,8 @@ function createBotState() {
       chipPressed: false,
       skillPressed: false,
       loftThroughPressed: false,
+      divePressed: false,
+      diveUp: false,
     },
   };
 }
@@ -136,6 +141,8 @@ export class TacticalAI {
       inp.chipPressed = false;
       inp.skillPressed = false;
       inp.loftThroughPressed = false;
+      inp.divePressed = false;
+      inp.diveUp = false;
       bs.restartPlay = null;
     }
   }
@@ -220,6 +227,8 @@ export class TacticalAI {
     inp.chipPressed = false;
     inp.skillPressed = false;
     inp.loftThroughPressed = false;
+    inp.divePressed = false;
+    inp.diveUp = false;
 
     const cfg = this.config;
     const b = physics.ball;
@@ -629,6 +638,11 @@ export class TacticalAI {
         bs.targetZ = Math.max(-4.0, Math.min(4.0, predictedZHits));
         bs.sprint = true;
         bs.pressHeld = true;
+        // Şut yaklaştıkça atla (yüksek şuta yukarı, yere doğru aşağı)
+        if (Math.abs(b.x - p.x) < 3.4 && Math.random() < this.config.diveChance) {
+          bs.input.divePressed = true;
+          bs.input.diveUp = Math.abs(predictedZHits) > 1.6;
+        }
       } else if (b.carrierIndex !== -1) {
         const carrier = physics.players[b.carrierIndex];
         const distToCarrier = Math.hypot(carrier.x - p.x, carrier.z - p.z);

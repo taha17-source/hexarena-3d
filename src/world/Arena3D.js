@@ -1264,15 +1264,31 @@ export class Arena3D {
     const focusZ = humanP ? bz * 0.68 + humanP.z * 0.32 : bz;
 
     if (this._fkCamOn) {
-      // Frikik: kamera topun arkasında, kaleye bakıyor (PES tarzı)
-      const gx = this._fkGoalSign * PITCH.HALF_W;
-      let dx = gx - this._fkBallX;
-      let dz = -this._fkBallZ;
+      // Frikik: kamera topun arkasında; bakış nişan yönünü izler (sağa sola çevrilebilir)
+      let dx;
+      let dz;
+      if (this._fkYaw !== undefined && this._fkYaw !== null) {
+        dx = Math.cos(this._fkYaw);
+        dz = Math.sin(this._fkYaw);
+      } else {
+        const gx = this._fkGoalSign * PITCH.HALF_W;
+        dx = gx - this._fkBallX;
+        dz = -this._fkBallZ;
+        const dl = Math.hypot(dx, dz) || 1;
+        dx /= dl;
+        dz /= dl;
+      }
+      this._camTarget.set(this._fkBallX - dx * 7.5, 2.7, this._fkBallZ - dz * 7.5);
+      this._camLook.set(this._fkBallX + dx * 11, 1.1, this._fkBallZ + dz * 11);
+    } else if (this._gkCamOn && humanP) {
+      // Kaleci gözünden: kalecinin arkasından sahaya bakış
+      let dx = -humanP.x;
+      let dz = -humanP.z;
       const dl = Math.hypot(dx, dz) || 1;
       dx /= dl;
       dz /= dl;
-      this._camTarget.set(this._fkBallX - dx * 7.5, 2.7, this._fkBallZ - dz * 7.5);
-      this._camLook.set(this._fkBallX + dx * 11, 1.1, this._fkBallZ + dz * 11);
+      this._camTarget.set(humanP.x - dx * 4.2, 2.3, humanP.z - dz * 4.2);
+      this._camLook.set(humanP.x + dx * 10, 1.2, humanP.z + dz * 10);
     } else if (this.cameraMode === 'top') {
       this._camTarget.set(focusX * 0.45, 36.0, focusZ * 0.35 + 10.5);
       this._camLook.set(focusX * 0.45, 0, focusZ * 0.35);
@@ -1328,6 +1344,14 @@ export class Arena3D {
     this.fkGkLine.geometry.getAttribute('position').needsUpdate = true;
     this.fkGkLine.geometry.setDrawRange(0, 2);
     this.fkGkLine.visible = true;
+  }
+
+  setGkCam(on) {
+    this._gkCamOn = on;
+  }
+
+  setFreeKickYaw(yaw) {
+    this._fkYaw = yaw;
   }
 
   setFkArc(points, count) {

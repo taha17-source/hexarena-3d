@@ -130,6 +130,8 @@ export class Game {
         skillPressed: false,
         powerPressed: false,
         loftThroughPressed: false,
+        divePressed: false,
+        diveUp: false,
       };
     }
     this._tickInput = {
@@ -153,6 +155,8 @@ export class Game {
       skillPressed: false,
       powerPressed: false,
         loftThroughPressed: false,
+        divePressed: false,
+        diveUp: false,
     };
     this._netInputOut = {
       moveX: 0,
@@ -175,6 +179,8 @@ export class Game {
       skillPressed: false,
       powerPressed: false,
         loftThroughPressed: false,
+        divePressed: false,
+        diveUp: false,
     };
 
     // Wire physics event callbacks -> SFX, Arena VFX & HUD callouts
@@ -415,6 +421,8 @@ export class Game {
     this._practice = null;
     this.hud?.showPractice?.(false);
     this._endFkAim();
+    this.controls.setGKMode?.(false);
+    this.arena.setGkCam?.(false);
     const kind = opts.kind === 'pen' || opts.kind === 'gk' ? opts.kind : 'fk';
     this.isOnline = false;
     this.isHost = true;
@@ -472,6 +480,8 @@ export class Game {
     this.hud?.showPractice?.(true);
     this.hud?.setScore?.(0, 0);
     this.hud?.setClock?.(0, { goldenGoal: false, phaseLabel: 'ANTRENMAN' });
+    this.controls.setGKMode?.(kind === 'gk');
+    this.arena.setGkCam?.(kind === 'gk');
     this._setupPracticeSpot();
     this.arena.syncPlayerLabels(this.physics.players);
   }
@@ -700,6 +710,8 @@ export class Game {
     this._practice = null;
     this.hud?.showPractice?.(false);
     this._endFkAim();
+    this.controls.setGKMode?.(false);
+    this.arena.setGkCam?.(false);
     this.hud?.showHud?.(false);
     this.hud?.showLobby?.(true);
   }
@@ -839,6 +851,8 @@ export class Game {
         dst.skillPressed = Boolean(input.skillPressed);
         dst.powerPressed = Boolean(input.powerPressed);
         dst.loftThroughPressed = Boolean(input.loftThroughPressed);
+        dst.divePressed = Boolean(input.divePressed);
+        dst.diveUp = Boolean(input.diveUp);
         dst.chipPressed = Boolean(input.chipPressed);
         dst.finesseHeld = Boolean(input.finesseHeld);
         dst.finesseJustPressed = Boolean(input.finesseJustPressed);
@@ -912,8 +926,8 @@ export class Game {
   _fkPointerUp(ev) {
     const a = this._fkAim;
     if (!a || ev.pointerId !== a.dragId) return;
+    // Bırakınca ateşlenmez: ŞUT tuşuna basınca çizilen hat şuta döner
     a.dragId = null;
-    this._executeFkShot();
   }
 
   _updateFkArc() {
@@ -964,6 +978,7 @@ export class Game {
       if (Math.abs(x) > PITCH.HALF_W + PITCH.GOAL_DEPTH) break;
     }
     this.arena.setFkArc(buf, n);
+    this.arena.setFreeKickYaw?.(a.baseYaw + a.yawOff);
 
     // Kalecinin atlayış çizgisi: şutun kale çizgisini keseceği nokta
     const goalX = Math.cos(yaw) >= 0 ? PITCH.HALF_W : -PITCH.HALF_W;
@@ -988,9 +1003,32 @@ export class Game {
     if (!a) return;
     const p = this.physics.players[this.humanIndex];
     const power = a.effectivePower !== undefined ? a.effectivePower : 0.55;
-    const yaw = a.baseYaw + a.yawOff;
+    let yaw = a.baseYaw + a.yawOff;
     const speed = 10 + power * 23;
     const vy = 2.5 + power * 6.5;
+    // Kaleye nişan varsa köşeye yumuşak yardım (zorluk dengesi için)
+    const b = this.physics.ball;
+    const goalX = p.team === MATCH.TEAM_BLUE ? PITCH.HALF_W : -PITCH.HALF_W;
+    const dirX = Math.cos(yaw);
+    const dirZ = Math.sin(yaw);
+    if (Math.abs(dirX) > 0.05) {
+      const tGoal = (goalX - b.x) / dirX;
+      if (tGoal > 0) {
+        const crossZ = b.z + dirZ * tGoal;
+        if (Math.abs(crossZ) < PITCH.GOAL_HALF_W + 1.2) {
+          const cz = Math.max(-PITCH.GOAL_HALF_W + 0.5, Math.min(PITCH.GOAL_HALF_W - 0.5, crossZ));
+          let tx = goalX - b.x;
+          let tz = cz - b.z;
+          const tl = Math.hypot(tx, tz) || 1;
+          tx /= tl; tz /= tl;
+          const dot = dirX * tx + dirZ * tz;
+          if (dot > 0.55) {
+            const w = 0.4 * Math.min(1, (dot - 0.55) / 0.45);
+            yaw = Math.atan2(dirZ * (1 - w) + tz * w, dirX * (1 - w) + tx * w);
+          }
+        }
+      }
+    }
     const ok = this.physics.executeFreeKick(p, Math.cos(yaw), Math.sin(yaw), speed, vy, a.curve || 0);
     this._endFkAim();
     if (ok) {
@@ -1026,8 +1064,10 @@ export class Game {
       }
     }
 
-    // İnsan frikik/penaltı kullanıyorsa nişan modu: kamera arkaya, çizerek vuruş
-    if ((kind === 'free-kick' || kind === 'penalty') && carrier && carrier.isHuman) {
+    // İnsan frikik/penaltı kullanıyorsa nişan modu: kamera arkaya, çizerek vuruş.
+    // Yalnızca rakip yarı sahada; kendi yarı sahada normal akış.
+    const fkInOppHalf = carrier && (carrier.team === MATCH.TEAM_BLUE ? b.x > -2 : b.x < 2);
+    if ((kind === 'free-kick' || kind === 'penalty') && carrier && carrier.isHuman && (kind === 'penalty' || fkInOppHalf)) {
       const goalX = carrier.team === MATCH.TEAM_BLUE ? PITCH.HALF_W : -PITCH.HALF_W;
       this._fkAim = {
         dragId: null, sx: 0, sy: 0, lastX: 0, lastT: 0, velX: 0,
@@ -1038,6 +1078,7 @@ export class Game {
       this.arena.setFreeKickCamera(b.x, b.z, carrier.team === MATCH.TEAM_BLUE ? 1 : -1, true);
       this.hud?.showFkAim?.(true);
       this.hud?.setFkPower?.(0.55);
+      this.controls.setEnabled(true);
       this._updateFkArc();
     }
 
@@ -1053,6 +1094,8 @@ export class Game {
 
   _beginCountdown() {
     this._endFkAim();
+    this.controls.setGKMode?.(false);
+    this.arena.setGkCam?.(false);
     this._drill = null;
     this.hud?.hideDrill?.();
     this.phase = 'countdown';
@@ -1204,6 +1247,11 @@ export class Game {
     // Update controls once per render frame
     this.controls.update(dt);
 
+    // Frikik nişanında ŞUT tuşu çizilen hattı şuta çevirir
+    if (this._fkAim && this.controls.state.shootJustReleased) {
+      this._executeFkShot();
+    }
+
     // Update lifecycle timers (gerçek süreyle: düşük FPS'de geri sayım takılı kalmasın)
     if (!this.paused) {
       this._updatePhaseTimers(Math.min(rawDt, 0.25));
@@ -1292,6 +1340,8 @@ export class Game {
           this._netInputOut.skillPressed = st.skillPressed;
           this._netInputOut.powerPressed = st.powerPressed;
           this._netInputOut.loftThroughPressed = st.loftThroughPressed;
+          this._netInputOut.divePressed = st.divePressed;
+          this._netInputOut.diveUp = st.diveUp;
           this._netInputOut.finesseHeld = st.finesseHeld;
           this._netInputOut.finesseJustPressed = st.finesseJustPressed;
           this._netInputOut.finesseJustReleased = st.finesseJustReleased;
@@ -1341,12 +1391,23 @@ export class Game {
     ti.skillPressed = isFirstTick ? Boolean(src.skillPressed) : false;
     ti.powerPressed = isFirstTick ? Boolean(src.powerPressed) : false;
     ti.loftThroughPressed = isFirstTick ? Boolean(src.loftThroughPressed) : false;
+    ti.divePressed = isFirstTick ? Boolean(src.divePressed) : false;
+    ti.diveUp = Boolean(src.diveUp);
     ti.finesseHeld = src.finesseHeld;
     ti.finesseJustPressed = isFirstTick ? src.finesseJustPressed : false;
     ti.finesseJustReleased = isFirstTick ? src.finesseJustReleased : false;
 
     const hp = this.physics.players[this.humanIndex];
     if (hp && hp.isHuman && this.phase !== 'goal') {
+      if (this._fkAim) {
+        // Nişan sırasında oyuncu olduğu yerde dursun; vuruş ŞUT tuşuyla ayrıca yapılır
+        ti.moveX = 0; ti.moveZ = 0;
+        ti.shootHeld = false; ti.shootJustPressed = false; ti.shootJustReleased = false;
+        ti.passPressed = false; ti.throughPressed = false; ti.loftPressed = false;
+        ti.chipPressed = false; ti.powerPressed = false; ti.loftThroughPressed = false;
+        ti.skillPressed = false; ti.finesseHeld = false; ti.finesseJustPressed = false;
+        ti.finesseJustReleased = false; ti.pressHeld = false; ti.sprintHeld = false;
+      }
       this.physics.setPlayerInput(this.humanIndex, ti);
       const b = this.physics.ball;
       const teamAttacking =
@@ -1372,6 +1433,7 @@ export class Game {
           ri.skillPressed = false;
           ri.powerPressed = false;
           ri.loftThroughPressed = false;
+          ri.divePressed = false;
         }
       }
     }

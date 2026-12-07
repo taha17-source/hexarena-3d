@@ -73,6 +73,8 @@ export class Controls {
       skillPressed: false,
       powerPressed: false,
       loftThroughPressed: false,
+      divePressed: false,
+      diveUp: false,
       finesseHeld: false,
       finesseJustPressed: false,
       finesseJustReleased: false,
@@ -95,6 +97,7 @@ export class Controls {
     // Touch floating stick
     this._stickPointerId = null;
     this._lastStickTapMs = 0;
+    this._gkMode = false;
     this._stickOriginX = 0;
     this._stickOriginY = 0;
     this._touchMoveX = 0;
@@ -161,6 +164,11 @@ export class Controls {
     this._syncTouchVisibility();
   }
 
+  setGKMode(on) {
+    this._gkMode = Boolean(on);
+    this._syncPossessionLabels();
+  }
+
   setTouchMode(mode) {
     if (mode === 'on' || mode === 'off' || mode === 'auto') {
       this.touchMode = mode;
@@ -206,14 +214,14 @@ export class Controls {
 
     if (isDef) {
       // Defense: BASKI = normal press/müdahale; KAYMA = ayrı düşüren/faullü kayma tuşu.
-      setBtn(d.btnShoot, '🦶', 'KAYMA');
+      setBtn(d.btnShoot, this._gkMode ? '🧤' : '🦶', this._gkMode ? 'ATLAMA' : 'KAYMA');
       setBtn(d.btnPass, '🛡️', 'BASKI');
       setBtn(d.btnSprint, '🏃', 'DEPAR');
       d.btnShoot?.classList.remove('hidden');
       d.btnThrough?.classList.add('hidden');
     } else {
       // Attack: ŞUT (swipe down=Plase, swipe up=Aşırtma, swipe right=güç), PLASE, PAS (swipe up=Yüksek), ARA PAS, DEPAR
-      setBtn(d.btnShoot, '⚽', 'ŞUT');
+      setBtn(d.btnShoot, this._gkMode ? '🧤' : '⚽', this._gkMode ? 'ATLAMA' : 'ŞUT');
       setBtn(d.btnPass, '🎯', 'PAS');
       setBtn(d.btnThrough, '⚡', 'ARA PAS');
       setBtn(d.btnSprint, '🏃', 'DEPAR');
@@ -261,6 +269,8 @@ export class Controls {
     this.state.skillPressed = false;
     this.state.powerPressed = false;
     this.state.loftThroughPressed = false;
+    this.state.divePressed = false;
+    this.state.diveUp = false;
     this.state.finesseHeld = false;
     this.state.finesseJustPressed = false;
     this.state.finesseJustReleased = false;
@@ -476,7 +486,7 @@ export class Controls {
       this._shootStartX = ev.clientX;
       this._shootSwiped = '';
       this._touchShootHeld = true;
-      this.state.shootJustPressed = true;
+      if (!this._gkMode) this.state.shootJustPressed = true;
       d.btnShoot.classList.add('active');
       haptic(14);
     }, { passive: false });
@@ -541,6 +551,14 @@ export class Controls {
       this._shootPointerId = null;
       this._touchShootHeld = false;
       this._dom.btnShoot?.classList.remove('active');
+      if (this._gkMode) {
+        // Kaleci atlayışı: yukarı çek = havaya, aşağı/dokun = yere
+        this.state.divePressed = true;
+        this.state.diveUp = (this._shootStartY - ev.clientY) > 25;
+        this._shootStartX = 0;
+        this._shootStartY = 0;
+        return;
+      }
       const swiped = this._shootSwiped;
       this._shootSwiped = '';
       this._shootStartX = 0;
@@ -665,6 +683,8 @@ export class Controls {
     this.state.skillPressed = false;
     this.state.powerPressed = false;
     this.state.loftThroughPressed = false;
+    this.state.divePressed = false;
+    this.state.diveUp = false;
     this.state.finesseJustPressed = false;
     this.state.finesseJustReleased = false;
   }
