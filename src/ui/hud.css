@@ -65,6 +65,31 @@ body.is-fullscreen {
   touch-action: none;
 }
 
+/* Açılış yükleme ekranı */
+.boot-loader {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg-dark);
+  color: var(--text-muted);
+  font-size: 14px;
+}
+.boot-loader.done { display: none; }
+.boot-spin {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 4px solid rgba(56, 189, 248, 0.25);
+  border-top-color: #38bdf8;
+  animation: bootspin 0.8s linear infinite;
+}
+@keyframes bootspin { to { transform: rotate(360deg); } }
+
 /* Telemetry Badge */
 .fps-badge {
   position: fixed;
@@ -797,11 +822,17 @@ body.is-fullscreen .fullscreen-global-btn {
 .mc-btn .mc-lbl { font-size: 9px; font-weight: 800; letter-spacing: 0.04em; }
 .mc-btn.active { transform: scale(0.92); filter: brightness(1.25); }
 
-.mc-btn-shoot { width: 76px; height: 76px; right: 0; bottom: 0; border-color: rgba(248, 113, 113, 0.75); background: rgba(185, 28, 28, 0.72); }
-.mc-btn-pass { width: 66px; height: 66px; right: 90px; bottom: 8px; border-color: rgba(56, 189, 248, 0.75); background: rgba(2, 132, 199, 0.72); }
-.mc-btn-finesse { width: 58px; height: 58px; right: 148px; bottom: 84px; border-color: rgba(245, 158, 11, 0.8); background: rgba(146, 64, 14, 0.75); }
-.mc-btn-through { width: 64px; height: 64px; right: 76px; bottom: 88px; border-color: rgba(250, 204, 21, 0.75); background: rgba(161, 98, 7, 0.72); }
-.mc-btn-sprint { width: 64px; height: 64px; right: 4px; bottom: 92px; border-color: rgba(52, 211, 153, 0.75); background: rgba(6, 95, 70, 0.72); }
+/* PES mobil düzeni: büyük ŞUT sağ altta, PAS yanında, ARA PAS üstünde */
+.mc-btn-shoot { width: 88px; height: 88px; right: 2px; bottom: 2px; border: 2px solid rgba(255, 255, 255, 0.55); background: radial-gradient(circle at 35% 30%, #f87171, #b91c1c 72%); box-shadow: 0 8px 22px rgba(185, 28, 28, 0.5); }
+.mc-btn-shoot .mc-icon { font-size: 26px; }
+.mc-btn-shoot .mc-lbl { font-size: 11px; font-weight: 800; letter-spacing: 0.04em; }
+.mc-btn-pass { width: 74px; height: 74px; right: 104px; bottom: 6px; border: 2px solid rgba(255, 255, 255, 0.5); background: radial-gradient(circle at 35% 30%, #38bdf8, #0369a1 72%); }
+.mc-btn-pass .mc-icon { font-size: 22px; }
+.mc-btn-pass .mc-lbl { font-size: 10px; font-weight: 800; }
+.mc-btn-through { width: 64px; height: 64px; right: 96px; bottom: 94px; border: 2px solid rgba(255, 255, 255, 0.5); background: radial-gradient(circle at 35% 30%, #facc15, #b45309 72%); }
+.mc-btn-through .mc-icon { font-size: 20px; }
+.mc-btn-through .mc-lbl { font-size: 9px; font-weight: 800; }
+.mc-btn-sprint { width: 62px; height: 62px; right: 8px; bottom: 102px; border-color: rgba(52, 211, 153, 0.75); background: rgba(6, 95, 70, 0.72); }
 
 .mc-btn.hidden { display: none; }
 

@@ -235,6 +235,7 @@ game = new Game({
 
 // Boot sequence: check saved auth token -> Lobby or Auth Gate
 (async function boot() {
+  document.getElementById('bootLoader')?.classList.add('done');
   hud.showHud(false);
   hud.showLobby(false);
   hud.showAuth(true);

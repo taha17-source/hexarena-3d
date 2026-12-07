@@ -492,6 +492,8 @@ export class HUD {
     });
 
     e.settingsDrawer?.addEventListener('click', (ev) => {
+      // Açılış dokunuşunun click'i arka plana düşüp hemen kapatmasın
+      if (performance.now() - (this._settingsOpenedAt || 0) < 450) return;
       if (ev.target === e.settingsDrawer) this.closeSettings();
     });
 
@@ -1023,6 +1025,7 @@ export class HUD {
   openSettings() {
     if (this._settingsOpen) return;
     this._settingsOpen = true;
+    this._settingsOpenedAt = performance.now();
     this._el.settingsDrawer?.classList.remove('hidden');
     this.handlers.onSettingsChange?.(true);
   }

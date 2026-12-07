@@ -16,9 +16,11 @@
       }
     }
   </script>
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
   <link rel="stylesheet" href="/src/ui/hud.css" />
 </head>
 <body>
+  <div id="bootLoader" class="boot-loader"><div class="boot-spin"></div><div>HexArena yükleniyor…</div></div>
   <canvas id="game" aria-label="HexArena 3D Stadyum"></canvas>
 
   <!-- Live Telemetry Badge -->
@@ -413,7 +415,7 @@
       <div class="howto-list">
         <div class="howto-row"><span>🏃</span><div><b>Hareket:</b> sol çubuk &nbsp;·&nbsp; <b>Depar:</b> DEPAR butonunu basılı tut</div></div>
         <div class="howto-row"><span>⚽</span><div><b>Şut:</b> ŞUT'u basılı tut (güç dolsun), bırakınca vur. <b>Köşe:</b> çubuğun yönü şutun kalenin hangi köşesine gideceğini seçer. ŞUT'u <b>sağa kaydırırsan</b> çok sert şut gider</div></div>
-        <div class="howto-row"><span>🌀</span><div><b>Plase:</b> ŞUT'u aşağı kaydır veya PLASE'yi basılı tutup bırak — falsoyla uzak direk</div></div>
+        <div class="howto-row"><span>🌀</span><div><b>Plase:</b> ŞUT'u aşağı kaydırıp bırak — falsoyla uzak direk</div></div>
         <div class="howto-row"><span>🪂</span><div><b>Aşırtma:</b> ŞUT'u yukarı kaydır. <b>Havadan pas:</b> PAS'ı yukarı kaydır</div></div>
         <div class="howto-row"><span>🎯</span><div><b>Pas:</b> PAS &nbsp;·&nbsp; <b>Ara pas:</b> ARA PAS (arkadaşının koşu yoluna pas atar)</div></div>
         <div class="howto-row"><span>✨</span><div><b>Çalım:</b> çubuğa iki kez üst üste dokun — rakibini geç, top sendeyken basan oyuncu çalım atarsa müdahale boşalır</div></div>
@@ -452,10 +454,6 @@
       <button id="btnTouchPass" class="mc-btn mc-btn-pass" type="button" aria-label="Pas">
         <span class="mc-icon">🎯</span>
         <span class="mc-lbl">PAS</span>
-      </button>
-      <button id="btnTouchFinesse" class="mc-btn mc-btn-finesse" type="button" aria-label="Plase">
-        <span class="mc-icon">🌀</span>
-        <span class="mc-lbl">PLASE</span>
       </button>
       <button id="btnTouchShoot" class="mc-btn mc-btn-shoot" type="button" aria-label="Şut">
         <span class="mc-icon">⚽</span>
