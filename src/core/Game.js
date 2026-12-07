@@ -10,6 +10,7 @@ import { TacticalAI } from '../ai/TacticalAI.js';
 import { Arena3D } from '../world/Arena3D.js';
 import { Controls } from '../systems/Controls.js';
 import { Sfx, unlockAudio } from '../systems/Sfx.js';
+import { getViewportSize, onViewportChange } from '../systems/Viewport.js';
 import { TURKISH_CALLOUTS } from '../world/ArenaPresets.js';
 
 function pickCallout(list) {
@@ -175,10 +176,15 @@ export class Game {
     this.physics.players[0].isBot = true;
     this.arena.syncPlayerLabels(this.physics.players);
 
-    this._onResize = () => {
-      this.arena.resize(window.innerWidth, window.innerHeight);
+    // Mobil tarayıcıda adres çubuğu kayarken `window.resize` güvenilir
+    // değildir; tek güvenilir sinyal visualViewport'tur. Viewport.js her iki
+    // olayı da dinler ve gerçek görünür alanı bildirir.
+    this._onResize = ({ width, height }) => {
+      this.arena.resize(width, height);
     };
-    window.addEventListener('resize', this._onResize);
+    this._disposeViewport = onViewportChange(this._onResize);
+    const vp = getViewportSize();
+    this.arena.resize(vp.width, vp.height);
 
     // Expose automated verification debug handle
     window.__HEX_DEBUG__ = {
@@ -237,6 +243,33 @@ export class Game {
       },
       onGoal: (ev) => {
         this._handleGoalScored(ev);
+      },
+      onPenalty: (ev) => {
+        if (this.phase === 'lobby') return;
+        // Ceza sahası içi faul: faul yapılan takımın en yakın saha oyuncusu
+        // topu penaltı noktasından alır, oyun oradan devam eder.
+        Sfx.whistle('goal');
+        this.hud?.showToast?.('🚨 PENALTI! Faul yapılan takım topu alıyor', 'error', 2200);
+        const b = this.physics.ball;
+        const spotX = ev.x || 0;
+        let best = -1;
+        let bestD = 1e9;
+        for (let i = 0; i < 6; i++) {
+          const p = this.physics.players[i];
+          if (!p.active || p.team !== ev.team || p.isGK) continue;
+          const d = Math.abs(p.x - spotX) + Math.abs(p.z);
+          if (d < bestD) { bestD = d; best = i; }
+        }
+        if (best >= 0) {
+          const p = this.physics.players[best];
+          b.x = spotX; b.z = 0; b.y = 0;
+          b.vx = 0; b.vy = 0; b.vz = 0; b.spinY = 0;
+          b.carrierIndex = best;
+          b.shotStyle = '';
+          p.x = spotX - (p.team === MATCH.TEAM_BLUE ? 0.9 : -0.9);
+          p.z = 0;
+          p.hasBall = true;
+        }
       },
     });
   }
@@ -623,15 +656,10 @@ export class Game {
     const human = this.physics.players[this.humanIndex];
     const summary = this.physics.getMatchStatsSummary();
 
-    let teamGoals = 0;
-    let teamAssists = 0;
-    for (let i = 0; i < 6; i++) {
-      const p = this.physics.players[i];
-      if (p.active && p.team === human.team) {
-        teamGoals += p.stats.goals;
-        teamAssists += p.stats.assists;
-      }
-    }
+    // Kariyer istatistiğine takımın değil, oyuncunun kendi golleri/asistleri
+    // yazılır (önceki sürüm tüm takım toplamını kullanıyordu).
+    const teamGoals = human.stats.goals;
+    const teamAssists = human.stats.assists;
 
     this.hud?.showPostMatch?.({
       winner,
@@ -660,7 +688,7 @@ export class Game {
         draw: winner === 'draw',
         goals: teamGoals,
         assists: teamAssists,
-        is_mvp: bestPlayer.team === human.team,
+        is_mvp: bestPlayer === human,
         mode: '3v3',
       });
     }
@@ -924,7 +952,7 @@ export class Game {
 
   destroy() {
     this.stop();
-    window.removeEventListener('resize', this._onResize);
+    this._disposeViewport?.();
     this.controls.destroy();
     this.arena.destroy();
   }

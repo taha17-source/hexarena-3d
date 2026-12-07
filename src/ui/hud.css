@@ -22,12 +22,24 @@
 html, body {
   width: 100%;
   height: 100%;
+  height: 100dvh;
   overflow: hidden;
   background: var(--bg-dark);
   color: var(--text-main);
   font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   user-select: none;
   -webkit-user-select: none;
+}
+
+/* Tam ekran modunda tarayıcı chrome'u yok: kaydırma/boşluk kalmasın. */
+html.is-fullscreen,
+body.is-fullscreen {
+  width: 100%;
+  height: 100%;
+  height: 100dvh;
+  padding: 0;
+  margin: 0;
+  overflow: hidden;
 }
 
 .mono {
@@ -42,8 +54,13 @@ html, body {
 #game {
   position: fixed;
   inset: 0;
+  /* Viewport.js documentElement üzerine --app-w / --app-h yazar (görünür alan,
+     mobil URL çubuğu hariç). Değer yoksa dvh/100% yedeği devreye girer. */
   width: 100%;
+  width: var(--app-w, 100%);
   height: 100%;
+  height: 100dvh;
+  height: var(--app-h, 100dvh);
   display: block;
   touch-action: none;
 }
@@ -53,6 +70,7 @@ html, body {
   position: fixed;
   top: max(10px, env(safe-area-inset-top));
   left: max(12px, env(safe-area-inset-left));
+  max-width: var(--app-w, 100vw);
   z-index: 40;
   display: inline-flex;
   align-items: center;
@@ -82,6 +100,8 @@ html, body {
 .hud {
   position: fixed;
   inset: 0;
+  width: var(--app-w, 100%);
+  height: var(--app-h, 100dvh);
   z-index: 20;
   pointer-events: none;
 }
@@ -175,6 +195,39 @@ body.touch-active #controlsHint {
 }
 .hud-icon-btn:hover { background: rgba(30, 41, 59, 0.92); }
 
+/* Lobi / giriş ekranı için global tam ekran düğmesi (HUD gizliyken görünür) */
+.fullscreen-global-btn {
+  position: fixed;
+  top: max(10px, env(safe-area-inset-top));
+  right: max(12px, env(safe-area-inset-right));
+  z-index: 60;
+  width: 40px;
+  height: 40px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--glass-border);
+  background: var(--glass);
+  color: var(--text-main);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  pointer-events: auto;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+}
+.fullscreen-global-btn:hover { background: rgba(30, 41, 59, 0.92); }
+.fullscreen-global-btn:active { transform: scale(0.94); }
+
+/* Gerçek tam ekranda global düğme gereksiz: gizle. */
+html.is-fullscreen .fullscreen-global-btn,
+body.is-fullscreen .fullscreen-global-btn {
+  display: none !important;
+}
+
 /* Bottom Player Meter Bar */
 .player-meter-bar {
   position: absolute;
@@ -254,6 +307,14 @@ body.touch-active #controlsHint {
 .hud-toast.success { border-color: var(--emerald); color: #6ee7b7; }
 .hud-toast.error { border-color: var(--red-bright); color: #fecdd3; }
 
+/* HUD gizliyken (lobi/giriş) toast'lar gövdeye taşınır ve overlay'lerin üstünde kalır. */
+.toast-area-global {
+  position: fixed;
+  top: calc(max(10px, env(safe-area-inset-top)) + 48px);
+  z-index: 70;
+  pointer-events: none;
+}
+
 .countdown-overlay {
   position: absolute;
   inset: 0;
@@ -270,6 +331,8 @@ body.touch-active #controlsHint {
 .goal-banner {
   position: fixed;
   inset: 0;
+  width: var(--app-w, 100%);
+  height: var(--app-h, 100dvh);
   z-index: 35;
   display: grid;
   place-items: center;
@@ -293,6 +356,8 @@ body.touch-active #controlsHint {
 .overlay-backdrop {
   position: fixed;
   inset: 0;
+  width: var(--app-w, 100%);
+  height: var(--app-h, 100dvh);
   z-index: 50;
   display: grid;
   place-items: center;
@@ -645,6 +710,8 @@ body.touch-active #controlsHint {
 .mobile-controls {
   position: fixed;
   inset: 0;
+  width: var(--app-w, 100%);
+  height: var(--app-h, 100dvh);
   z-index: 30;
   pointer-events: none;
 }

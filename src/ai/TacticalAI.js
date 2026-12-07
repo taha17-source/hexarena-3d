@@ -1,5 +1,5 @@
 /**
- * HexArena 3D v2 — PES-Style 3v3 Tactical AI (GK | PIVOT | STRIKER)
+ * HexArena 3D v2 - PES-Style 3v3 Tactical AI (GK | PIVOT | STRIKER)
  * Bots dribble purposefully, pass into space, respond to human pass calls,
  * defend with jockeying & tackles, and rotate around the active human player.
  * Zero per-frame heap allocations.
@@ -16,6 +16,7 @@ const DIFFICULTY_CONFIGS = {
     passChance: 0.55,
     sprintStaminaMin: 68,
     aimJitter: 0.18,
+    chipChance: 0,
   },
   normal: {
     key: 'normal',
@@ -26,6 +27,7 @@ const DIFFICULTY_CONFIGS = {
     passChance: 0.78,
     sprintStaminaMin: 35,
     aimJitter: 0.07,
+    chipChance: 0,
   },
   legend: {
     key: 'legend',
@@ -36,6 +38,7 @@ const DIFFICULTY_CONFIGS = {
     passChance: 0.92,
     sprintStaminaMin: 16,
     aimJitter: 0.015,
+    chipChance: 0.30,
   },
 };
 
@@ -52,6 +55,7 @@ function createBotState() {
     thinkTimer: 0,
     dribbleTimer: 0,
     chargingShot: false,
+    chargingFinesse: false,
     chargeTimer: 0,
     chargeTarget: 0.5,
     targetX: 0,
@@ -74,6 +78,10 @@ function createBotState() {
       throughPressed: false,
       loftPressed: false,
       sprintHeld: false,
+      finesseHeld: false,
+      finesseJustPressed: false,
+      finesseJustReleased: false,
+      chipPressed: false,
     },
   };
 }
@@ -99,18 +107,24 @@ export class TacticalAI {
       const bs = this.botStates[i];
       bs.dribbleTimer = 0;
       bs.chargingShot = false;
+      bs.chargingFinesse = false;
       bs.chargeTimer = 0;
       bs.thinkTimer = i * 0.01;
-      bs.input.moveX = 0;
-      bs.input.moveZ = 0;
-      bs.input.shootHeld = false;
-      bs.input.shootJustPressed = false;
-      bs.input.shootJustReleased = false;
-      bs.input.passPressed = false;
-      bs.input.pressHeld = false;
-      bs.input.throughPressed = false;
-      bs.input.loftPressed = false;
-      bs.input.sprintHeld = false;
+      const inp = bs.input;
+      inp.moveX = 0;
+      inp.moveZ = 0;
+      inp.shootHeld = false;
+      inp.shootJustPressed = false;
+      inp.shootJustReleased = false;
+      inp.passPressed = false;
+      inp.pressHeld = false;
+      inp.throughPressed = false;
+      inp.loftPressed = false;
+      inp.sprintHeld = false;
+      inp.finesseHeld = false;
+      inp.finesseJustPressed = false;
+      inp.finesseJustReleased = false;
+      inp.chipPressed = false;
     }
   }
 
@@ -124,9 +138,14 @@ export class TacticalAI {
 
     for (let i = 0; i < 6; i++) {
       const p = physics.players[i];
-      if (!p.active || !p.isBot) continue;
-      this._updateBot(physics, p, this.botStates[i], dt);
-      physics.setPlayerInput(i, this.botStates[i].input);
+      if (!p.active) continue;
+      if (p.isBot) {
+        p.speedScale = this.config.speedScale;
+        this._updateBot(physics, p, this.botStates[i], dt);
+        physics.setPlayerInput(i, this.botStates[i].input);
+      } else {
+        p.speedScale = 1.0;
+      }
     }
   }
 
@@ -172,6 +191,7 @@ export class TacticalAI {
       if (idx === gkIdx) role = 'GK';
       else if (idx === strikerIdx) role = 'STRIKER';
       p.aiRole = role;
+      p.isGK = (idx === gkIdx);
       this.botStates[idx].role = role;
     }
   }
@@ -183,6 +203,9 @@ export class TacticalAI {
     inp.passPressed = false;
     inp.throughPressed = false;
     inp.loftPressed = false;
+    inp.finesseJustPressed = false;
+    inp.finesseJustReleased = false;
+    inp.chipPressed = false;
 
     const cfg = this.config;
     const b = physics.ball;
@@ -193,14 +216,27 @@ export class TacticalAI {
     // Handle active shot charge release
     if (bs.chargingShot) {
       bs.chargeTimer += dt;
-      inp.shootHeld = true;
+      if (bs.chargingFinesse) {
+        inp.finesseHeld = true;
+        inp.shootHeld = false;
+      } else {
+        inp.shootHeld = true;
+        inp.finesseHeld = false;
+      }
       if (!p.hasBall || bs.chargeTimer >= bs.chargeTarget) {
         bs.chargingShot = false;
-        inp.shootHeld = false;
-        inp.shootJustReleased = true;
+        if (bs.chargingFinesse) {
+          inp.finesseHeld = false;
+          inp.finesseJustReleased = true;
+        } else {
+          inp.shootHeld = false;
+          inp.shootJustReleased = true;
+        }
+        bs.chargingFinesse = false;
       }
     } else {
       inp.shootHeld = false;
+      inp.finesseHeld = false;
     }
 
     if (p.hasBall) {
@@ -310,14 +346,37 @@ export class TacticalAI {
     if (distToOppGoal < 19.5 && bs.dribbleTimer > cfg.dribbleHoldMin && !bs.chargingShot) {
       const absZ = Math.abs(p.z);
       const isWide = absZ > 3.2;
-      
-      // Logic for high-IQ shot selection
-      // We simulate these inputs based on situational intelligence
-      if (isWide) {
-        // Wide angle: Finesse Curl’s hallmark
-        // Note: In this architecture, we typically trigger via shootHeld charge and internal logic.
-        // We mark it mentally; since input slots lack 'finesseJustReleased', we assume
-        // our _executePesShot handles the actual curl calculation if told to.
+
+      // Chip: lane blocked by an opponent and GK is far off his line (cfg-driven chance)
+      if (cfg.chipChance > 0 && distToOppGoal < 16.0) {
+        let gkOffLine = false;
+        let laneBlocked = false;
+        for (let i = 0; i < 6; i++) {
+          const op = physics.players[i];
+          if (!op.active || op.team === p.team) continue;
+          if (op.isGK) {
+            const offLine = Math.abs(op.x - oppGoalX);
+            gkOffLine = offLine > 2.8;
+            continue;
+          }
+          const opx = op.x - p.x;
+          const opz = op.z - p.z;
+          const proj = (opx * gx + opz * gz) / gLen;
+          if (proj > 0.6 && proj < gLen - 0.5) {
+            const cx = p.x + (gx / gLen) * proj;
+            const cz = p.z + (gz / gLen) * proj;
+            const dSq = (op.x - cx) * (op.x - cx) + (op.z - cz) * (op.z - cz);
+            if (dSq < 2.89) {
+              laneBlocked = true;
+            }
+          }
+        }
+        if (laneBlocked && gkOffLine && Math.random() < cfg.chipChance) {
+          bs.aimX = gx / gLen;
+          bs.aimZ = gz / gLen;
+          inp.chipPressed = true;
+          return;
+        }
       }
 
       const jitter = (Math.random() - 0.5) * cfg.aimJitter;
@@ -325,13 +384,19 @@ export class TacticalAI {
       bs.aimX = Math.cos(aimAng);
       bs.aimZ = Math.sin(aimAng);
       bs.chargingShot = true;
+      bs.chargingFinesse = isWide;
       bs.chargeTimer = 0;
       bs.chargeTarget = Math.min(0.42, 0.14 + cfg.shotCharge * 0.28);
-      inp.shootHeld = true;
+      if (bs.chargingFinesse) {
+        inp.finesseHeld = true;
+        inp.shootHeld = false;
+      } else {
+        inp.shootHeld = true;
+        inp.finesseHeld = false;
+      }
       return;
     }
 
-    // 2. Check if pressured by an opponent -> pass or through ball!
     let nearestOppDist = 1e9;
     for (let i = 0; i < 6; i++) {
       const opp = physics.players[i];
@@ -357,7 +422,7 @@ export class TacticalAI {
             inp.passPressed = true;
           }
         } else {
-          // Lane blocked: Loft over or drift ±42° to evade
+          // Lane blocked: Loft over or drift +/-42 deg to evade
           const escapeAngle = Math.random() < 0.5 ? 0.733 : -0.733; // 42 deg in rad
           const currentAngle = Math.atan2(dz, dx);
           const escapedAngle = currentAngle + escapeAngle;
@@ -388,7 +453,6 @@ export class TacticalAI {
 
     if (bs.role === 'GK') {
       // High-IQ Keeper Logic
-      const b = physics.ball;
       const bVelMag = Math.hypot(b.vx, b.vz);
       const towardsOwnGoal = (b.vx * atkSign) < -3.5 && bVelMag > 3.5;
       

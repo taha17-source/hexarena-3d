@@ -37,6 +37,14 @@ export class RenderScale {
     this._free = [];
     this._active = null;
 
+    // GPU timer yoksa ölçülen süre kare süresidir ve V-Sync bekleyişini de
+    // içerir. 60Hz'de bu zaten ~16.7ms olduğu için 15.2ms eşiği sürekli
+    // "yavaş" sayıp gereksiz yere kalite düşürüyordu. Bu modda eşik gerçek
+    // takılmaya (≈54 FPS altı) çekilir ve otomatik yükseltme kapatılır.
+    this._hasGpuTimer = Boolean(this.ext);
+    this._downMs = this._hasGpuTimer ? 15.2 : 18.5;
+    this._upMs = this._hasGpuTimer ? 9.5 : 0; // 0 = otomatik yükseltme yok
+
     this._apply(this.current, true);
   }
 
@@ -95,7 +103,7 @@ export class RenderScale {
       this.fps = Math.round(1000 / Math.max(1, dt > 0 ? (this._winT / this._winN) * 1000 : avg));
 
       if (this.autoLock60) {
-        if (avg > 15.2) {
+        if (avg > this._downMs) {
           this._goodT = 0;
           if (this.current > this.min + 0.01) {
             this._set(this._step(-1));
@@ -103,7 +111,7 @@ export class RenderScale {
             this._downgradedTier = true;
             this.onDowngradeTier?.();
           }
-        } else if (avg < 9.5) {
+        } else if (this._upMs > 0 && avg < this._upMs) {
           this._goodT += this._winT;
           if (this._goodT >= 4.0 && this.current < this.max - 0.01) {
             this._set(this._step(+1));

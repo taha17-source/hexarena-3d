@@ -5,6 +5,7 @@
  */
 import * as THREE from 'three';
 import { PITCH, PHYSICS, MATCH, QUALITY_PRESETS } from '../core/Constants.js';
+import { getViewportSize } from '../systems/Viewport.js';
 import { getThemePreset } from './ArenaPresets.js';
 import {
   createTurfMaterial,
@@ -338,10 +339,13 @@ export class Arena3D {
     this.renderer.toneMappingExposure = 1.14;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    this.renderer.setSize(window.innerWidth, window.innerHeight);
+    // Görünür alan (mobil URL çubuğu hariç). updateStyle=false: CSS #game
+    // kuralları boyutu belirler, Three.js inline width/height yazmasın.
+    const viewport = getViewportSize();
+    this.renderer.setSize(viewport.width, viewport.height, false);
 
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.2, 260);
+    this.camera = new THREE.PerspectiveCamera(44, viewport.width / viewport.height, 0.2, 260);
     this.camera.position.set(0, 23.5, 25.5);
     this.camera.lookAt(0, 0, 0);
 
@@ -833,11 +837,21 @@ export class Arena3D {
   }
 
   resize(width, height) {
-    const w = Math.max(1, width);
-    const h = Math.max(1, height);
+    const w = Math.max(1, Math.round(Number(width) || 0));
+    const h = Math.max(1, Math.round(Number(height) || 0));
+
+    // Aynı boyutla art arda çağrı gelirse boşuna GPU/bellek işi yapma.
+    if (w === this._viewportW && h === this._viewportH) return;
+    this._viewportW = w;
+    this._viewportH = h;
+
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
-    this.renderer.setSize(w, h);
+
+    // CSS (#game: fixed + --app-h) gerçek görünen alanı belirler.
+    // updateStyle=false ile Three.js canvas'a inline stil yazmaz; drawing
+    // buffer yalnızca w * pixelRatio olarak güncellenir (pixelRatio RenderScale'in).
+    this.renderer.setSize(w, h, false);
   }
 
   projectAimFromNdc(ndcX, ndcY, playerX, playerZ) {

@@ -1,4 +1,12 @@
 import { Sfx, setMute, setVolume, unlockAudio } from '../systems/Sfx.js';
+import {
+  initViewport,
+  toggleFullscreen,
+  isFullscreen,
+  canUseFullscreenApi,
+  isIOS,
+  isStandalone,
+} from '../systems/Viewport.js';
 
 const STORAGE_KEY = 'hexarena_prefs_v2';
 const CAMERA_MODES = ['broadcast', 'follow', 'top'];
@@ -69,6 +77,7 @@ export class HUD {
 
     this._applyPrefsToDom();
     this._bindEvents();
+    this._initFullscreen();
   }
 
   _cacheElements() {
@@ -95,6 +104,10 @@ export class HUD {
       btnCameraLabel: $('btnCameraLabel'),
       btnMute: $('btnMute'),
       btnMuteIcon: $('btnMuteIcon'),
+      btnFullscreen: $('btnFullscreen'),
+      btnFullscreenIcon: $('btnFullscreenIcon'),
+      btnFullscreenGlobal: $('btnFullscreenGlobal'),
+      btnFullscreenGlobalIcon: $('btnFullscreenGlobalIcon'),
       btnSettings: $('btnSettings'),
 
       toastArea: $('toastArea'),
@@ -499,6 +512,73 @@ export class HUD {
     });
   }
 
+  _initFullscreen() {
+    // --app-w / --app-h CSS değişkenlerini hemen yaz, resize dinleyicilerini kur.
+    initViewport();
+
+    const apiOk = canUseFullscreenApi();
+    const standalone = isStandalone();
+    const iosNoApi = !apiOk && isIOS();
+
+    // iOS Safari'de Fullscreen API yok (yalnızca Ana Ekrana Ekle PWA ile tam ekran).
+    this._iosFullscreenHint = iosNoApi;
+    this._iosHintShown = false;
+    this._globalFullscreenHidden = standalone || !apiOk;
+
+    const bind = (btn) => {
+      if (!btn) return;
+      btn.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        unlockAudio();
+        Sfx.click();
+        try {
+          Promise.resolve(toggleFullscreen()).then(
+            () => this._syncFullscreenState(),
+            () => this._syncFullscreenState()
+          );
+        } catch {
+          // API reddetti (kullanıcı hareketi yok / izin yok) — oyunu durdurma.
+        }
+      });
+    };
+    bind(this._el.btnFullscreen);
+    bind(this._el.btnFullscreenGlobal);
+
+    if (!apiOk) {
+      // Çalışmayan düğmeyi göstermenin anlamı yok (iOS dâhil).
+      this._el.btnFullscreen?.classList.add('hidden');
+    }
+    if (this._globalFullscreenHidden) {
+      this._el.btnFullscreenGlobal?.classList.add('hidden');
+    }
+
+    this._onFullscreenChange = () => this._syncFullscreenState();
+    document.addEventListener('fullscreenchange', this._onFullscreenChange);
+    document.addEventListener('webkitfullscreenchange', this._onFullscreenChange);
+    this._syncFullscreenState();
+  }
+
+  _syncFullscreenState() {
+    const fs = isFullscreen();
+    const icon = fs ? '⤢' : '⛶';
+    if (this._el.btnFullscreenIcon) this._el.btnFullscreenIcon.textContent = icon;
+    if (this._el.btnFullscreenGlobalIcon) this._el.btnFullscreenGlobalIcon.textContent = icon;
+
+    // CSS (html/body.is-fullscreen) bu sınıfı bekler: padding/scroll yok, global düğme gizli.
+    if (document.documentElement) document.documentElement.classList.toggle('is-fullscreen', fs);
+    if (document.body) document.body.classList.toggle('is-fullscreen', fs);
+
+    this._syncGlobalFullscreenButton();
+  }
+
+  _syncGlobalFullscreenButton() {
+    const btn = this._el.btnFullscreenGlobal;
+    if (!btn) return;
+    const hudVisible = this._el.hud ? !this._el.hud.classList.contains('hidden') : false;
+    btn.classList.toggle('hidden', hudVisible || this._globalFullscreenHidden || isFullscreen());
+  }
+
   showAuth(visible) {
     this._el.authOverlay?.classList.toggle('hidden', !visible);
   }
@@ -639,10 +719,18 @@ export class HUD {
 
   showLobby(visible) {
     this._el.lobbyOverlay?.classList.toggle('hidden', !visible);
+
+    // iOS Safari (API yok): tek seferlik, bloklamayan tam ekran ipucu.
+    if (visible && this._iosFullscreenHint && !this._iosHintShown) {
+      this._iosHintShown = true;
+      this.showToast('Tam ekran için: Paylaş → Ana Ekrana Ekle', 'info', 5200);
+    }
   }
 
   showHud(visible) {
     this._el.hud?.classList.toggle('hidden', !visible);
+    // Global tam ekran düğmesi yalnızca maç öncesi ekranlarda görünür.
+    this._syncGlobalFullscreenButton();
   }
 
   setLobbyStatus(text, isError = false) {
@@ -797,8 +885,24 @@ export class HUD {
     this._el.goalBanner?.classList.add('hidden');
   }
 
+  _toastHost() {
+    const hudVisible = this._el.hud ? !this._el.hud.classList.contains('hidden') : false;
+    if (hudVisible && this._el.toastArea) return this._el.toastArea;
+
+    // HUD gizliyken (lobi/giriş) gövde seviyesinde toast alanı kullan.
+    let host = document.getElementById('globalToastArea');
+    if (!host) {
+      host = document.createElement('div');
+      host.id = 'globalToastArea';
+      host.className = 'toast-area toast-area-global';
+      host.setAttribute('aria-live', 'polite');
+      document.body.appendChild(host);
+    }
+    return host;
+  }
+
   showToast(message, type = 'info', durationMs = 2400) {
-    const area = this._el.toastArea;
+    const area = this._toastHost();
     if (!area || !message) return;
     while (area.childElementCount >= 3) area.firstElementChild?.remove();
     const node = document.createElement('div');

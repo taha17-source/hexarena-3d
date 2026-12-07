@@ -8,6 +8,9 @@ const CORNER_CX = PITCH.HALF_W - PITCH.CORNER_RADIUS;
 const CORNER_CZ = PITCH.HALF_H - PITCH.CORNER_RADIUS;
 const GOAL_BACK_X = PITCH.HALF_W + PITCH.GOAL_DEPTH;
 const MAX_EVENTS = 32;
+// Normalises the speed-scaled Magnus term so a tuned spinY of +-12.5 reads as a
+// strong, playable banana curl instead of a physics-breaking loop.
+const MAGNUS_SPEED_NORM = 0.2;
 
 const BLUE_NAMES = ['Kaptan', 'Kuzey', 'Atlas'];
 const RED_NAMES = ['Vortex', 'Pars', 'Titan'];
@@ -75,8 +78,12 @@ function createPlayer(index) {
     slideDirX: isBlue ? 1 : -1,
     slideDirZ: 0,
     tackleCooldown: 0,
+    contestCooldown: 0,
     chaseBallTimer: 0,
     passCallTimer: 0,
+    passCallType: '', // Pro-Clubs call: 'pass' | 'through' | 'loft' | 'shoot'
+    penaltyEmitted: false,
+    speedScale: 1,
     // Pre-input buffer (one-touch pass / shot / loft)
     bufferedAction: '', // '' | 'pass' | 'through' | 'loft' | 'shoot'
     bufferedTimer: 0,
@@ -114,6 +121,7 @@ function createEventSlot() {
     isPass: false,
     isLoft: false,
     ownGoal: false,
+    callType: '',
   };
 }
 
@@ -159,6 +167,7 @@ export class PhysicsWorld {
       carrierIndex: -1,
       lastPassTeam: '',
       dribblePhase: 0,
+      shotStyle: '', // 'power' | 'finesse' | 'chip' | ''
     };
 
     this.posts = [
@@ -288,6 +297,7 @@ export class PhysicsWorld {
     b.spinY = 0;
     b.carrierIndex = -1;
     b.lastPassTeam = '';
+    b.shotStyle = '';
 
     // 3v3 Kickoff formations on 60m x 38m pitch
     const blueSpotsX = kickOffTeam === MATCH.TEAM_BLUE ? [-1.8, -11.5, -26.8] : [-5.5, -13.5, -26.8];
@@ -323,8 +333,12 @@ export class PhysicsWorld {
       p.slideTimer = 0;
       p.slideCooldown = 0;
       p.tackleCooldown = 0;
+      p.contestCooldown = 0;
       p.chaseBallTimer = 0;
       p.passCallTimer = 0;
+      p.passCallType = '';
+      p.penaltyEmitted = false;
+      p.speedScale = 1;
       p.bufferedAction = '';
       p.bufferedTimer = 0;
       p.kickAnim = 0;
@@ -342,10 +356,14 @@ export class PhysicsWorld {
       inp.throughPressed = false;
       inp.loftPressed = false;
       inp.sprintHeld = false;
+      inp.finesseHeld = false;
+      inp.finesseJustPressed = false;
+      inp.finesseJustReleased = false;
+      inp.chipPressed = false;
     }
   }
 
-  _emit(type, x, y, z, power, speedKmh, team, playerIndex, targetIndex, isPass, isLoft, ownGoal) {
+  _emit(type, x, y, z, power, speedKmh, team, playerIndex, targetIndex, isPass, isLoft, ownGoal, callType) {
     if (this.eventCount >= MAX_EVENTS) return;
     const ev = this.events[this.eventCount++];
     ev.type = type;
@@ -361,6 +379,7 @@ export class PhysicsWorld {
     ev.isPass = Boolean(isPass);
     ev.isLoft = Boolean(isLoft);
     ev.ownGoal = Boolean(ownGoal);
+    ev.callType = callType || '';
   }
 
   flushEvents() {
@@ -426,6 +445,9 @@ export class PhysicsWorld {
       inp.passPressed = false;
       inp.throughPressed = false;
       inp.loftPressed = false;
+      inp.finesseJustPressed = false;
+      inp.finesseJustReleased = false;
+      inp.chipPressed = false;
     }
 
     // 5. Goal check & flush queued callbacks (onGoal, onKick, onPassConfirmed, etc.)
@@ -448,6 +470,7 @@ export class PhysicsWorld {
       if (p.slideTimer > 0) p.slideTimer = Math.max(0, p.slideTimer - dt);
       if (p.slideCooldown > 0) p.slideCooldown = Math.max(0, p.slideCooldown - dt);
       if (p.tackleCooldown > 0) p.tackleCooldown = Math.max(0, p.tackleCooldown - dt);
+      if (p.contestCooldown > 0) p.contestCooldown = Math.max(0, p.contestCooldown - dt);
       if (p.chaseBallTimer > 0) p.chaseBallTimer = Math.max(0, p.chaseBallTimer - dt);
       if (p.passCallTimer > 0) p.passCallTimer = Math.max(0, p.passCallTimer - dt);
       if (p.bufferedTimer > 0) {
@@ -512,16 +535,19 @@ export class PhysicsWorld {
         continue;
       }
 
-      // Shoot charge handling
+      // Shoot / finesse charge handling
       const shootHeld = inp.shootHeld;
+      const finesseHeld = inp.finesseHeld;
       let autoShoot = false;
-      if (shootHeld && (p.hasBall || this._canOneTouch(p))) {
+      if ((shootHeld || finesseHeld) && (p.hasBall || this._canOneTouch(p))) {
         p.kickCharge = Math.min(1, p.kickCharge + dt / PHYSICS.KICK_CHARGE_TIME);
         if (p.kickCharge >= 0.999) {
           autoShoot = true;
         }
       }
       const shootReleased = autoShoot || inp.shootJustReleased || (p.prevShootHeld && !shootHeld);
+      // Finesse fires on its own button release, or as a modifier released together with shoot
+      const finesseReleased = inp.finesseJustReleased || (finesseHeld && shootReleased);
       p.shootHeld = shootHeld;
       p.prevShootHeld = shootHeld;
 
@@ -535,8 +561,17 @@ export class PhysicsWorld {
           this._executeThroughBall(p);
           p.bufferedAction = '';
           p.kickCharge = 0;
-        } else if (inp.loftPressed || inp.chipPressed || p.bufferedAction === 'loft') {
-          this._executeLoftOrChip(p, p.kickCharge);
+        } else if (inp.chipPressed || p.bufferedAction === 'chip') {
+          this._executeLoftOrChip(p, p.kickCharge, true);
+          p.bufferedAction = '';
+          p.kickCharge = 0;
+        } else if (inp.loftPressed || p.bufferedAction === 'loft') {
+          this._executeLoftOrChip(p, p.kickCharge, false);
+          p.bufferedAction = '';
+          p.kickCharge = 0;
+        } else if (finesseReleased || p.bufferedAction === 'finesse') {
+          const chg = p.bufferedAction === 'finesse' ? p.bufferedCharge : p.kickCharge;
+          this._executeFinesseShot(p, chg);
           p.bufferedAction = '';
           p.kickCharge = 0;
         } else if (shootReleased || p.bufferedAction === 'shoot') {
@@ -558,9 +593,17 @@ export class PhysicsWorld {
           } else if (inp.throughPressed) {
             p.bufferedAction = 'through';
             p.bufferedTimer = 0.42;
-          } else if (inp.loftPressed || inp.chipPressed) {
+          } else if (inp.chipPressed) {
+            p.bufferedAction = 'chip';
+            p.bufferedTimer = 0.42;
+          } else if (inp.loftPressed) {
             p.bufferedAction = 'loft';
             p.bufferedTimer = 0.42;
+          } else if (finesseReleased) {
+            p.bufferedAction = 'finesse';
+            p.bufferedCharge = Math.max(0.30, p.kickCharge);
+            p.bufferedTimer = 0.42;
+            p.kickCharge = 0;
           } else if (shootReleased) {
             p.bufferedAction = 'shoot';
             p.bufferedCharge = Math.max(0.22, p.kickCharge);
@@ -568,32 +611,45 @@ export class PhysicsWorld {
             p.kickCharge = 0;
           }
         } else if (teamHasBall) {
-          // Pro-Clubs tease: Human prompts BOT carrier via Action buttons
-          const BotCarrier = this.players[b.carrierIndex];
-          if (inp.throughPressed || inp.passPressed) {
+          // Pro-Clubs teammate call: action button asks the bot carrier to do something
+          let callType = '';
+          if (inp.passPressed) callType = 'pass';
+          else if (inp.throughPressed) callType = 'through';
+          else if (inp.loftPressed || inp.chipPressed) callType = 'loft';
+          else if (inp.shootJustPressed || shootReleased) callType = 'shoot';
+
+          if (callType) {
             p.passCallTimer = 1.6;
-            const callType = inp.throughPressed ? 'through' : 'pass';
-            this._emit('onPassCall', p.x, 0.5, p.z, 1, 0, p.team, p.index, b.carrierIndex, false, false, false);
-            // We could potentially tag the bot carrier here to react specifically
-            BotCarrier.bufferedAction = callType; 
-            BotCarrier.bufferedTimer = 0.6;
+            p.passCallType = callType;
+            this._emit('onPassCall', p.x, 0.5, p.z, 1, 0, p.team, p.index, b.carrierIndex, false, callType === 'loft', false, callType);
+            // Human calls are obeyed by the AI carrier
+            if (p.isHuman) {
+              const botCarrier = this.players[b.carrierIndex];
+              if (botCarrier && botCarrier.isBot) {
+                botCarrier.bufferedAction = callType;
+                botCarrier.bufferedTimer = 0.6;
+                botCarrier.bufferedCharge = 0.62;
+              }
+            }
           }
           p.kickCharge = 0;
         } else {
           // DEFENDING MODE
           p.kickCharge = 0;
-          // 1) Physical Front-Foot Contest (Poke/Jockey Assist)
-          const dX = b.x - p.x;
-          const dZ = b.z - p.z;
-          const dist = Math.hypot(dX, dZ);
-          const contestReach = p.r + b.r + 0.08;
-          if (dist < contestReach && b.y < 1.2) {
-            if (b.carrierIndex >= 0) {
-              const carrier = this.players[b.carrierIndex];
-              if (carrier.team !== p.team) {
-                 // Jockey assist: pull ball closer to defender slightly
-                 b.x += (p.x - b.x) * 0.05;
-                 b.z += (p.z - b.z) * 0.05;
+          // Jockey assist: holding press squares the defender up to the carrier
+          if (inp.pressHeld && b.carrierIndex >= 0 && p.stunTimer <= 0) {
+            const carrier = this.players[b.carrierIndex];
+            if (carrier && carrier.team !== p.team) {
+              const dX = b.x - p.x;
+              const dZ = b.z - p.z;
+              const dLen = Math.hypot(dX, dZ);
+              if (dLen > 0.05) {
+                const blend = Math.min(1, 14 * dt);
+                p.facingX += (dX / dLen - p.facingX) * blend;
+                p.facingZ += (dZ / dLen - p.facingZ) * blend;
+                const fLen = Math.hypot(p.facingX, p.facingZ) || 1;
+                p.facingX /= fLen;
+                p.facingZ /= fLen;
               }
             }
           }
@@ -628,6 +684,8 @@ export class PhysicsWorld {
     const dz = b.z - p.z;
     const dist = Math.hypot(dx, dz);
     if (dist <= PHYSICS.TACKLE_REACH && b.y < 1.2) {
+      // PES-style body shape: can't poke the ball cleanly from directly behind
+      if (dist > 1e-4 && (p.facingX * dx + p.facingZ * dz) / dist < -0.25) return;
       if (b.carrierIndex >= 0) {
         const carrier = this.players[b.carrierIndex];
         if (carrier.team === p.team) return;
@@ -643,6 +701,7 @@ export class PhysicsWorld {
       b.vz = p.vz;
       b.vy = 0;
       b.spinY = 0;
+      b.shotStyle = '';
       this._recordTouch(p, false, p.facingX, p.facingZ, Math.hypot(p.vx, p.vz));
       this._emit('onTackle', b.x, 0.25, b.z, 0.7, 0, p.team, p.index, -1, false, false, false);
     }
@@ -651,6 +710,7 @@ export class PhysicsWorld {
   _startSlideTackle(p) {
     p.slideTimer = PHYSICS.SLIDE_DURATION;
     p.slideCooldown = PHYSICS.SLIDE_COOLDOWN;
+    p.penaltyEmitted = false;
     const dirX = Math.abs(this.inputs[p.index].moveX) > 0.1 || Math.abs(this.inputs[p.index].moveZ) > 0.1
       ? this.inputs[p.index].moveX
       : p.facingX;
@@ -729,7 +789,7 @@ export class PhysicsWorld {
     return this._passResult;
   }
 
-  _releaseBall(p, dirX, dirZ, speed, vy, spinY, targetIndex, isPass, isLoft) {
+  _releaseBall(p, dirX, dirZ, speed, vy, spinY, targetIndex, isPass, isLoft, shotStyle = '') {
     const b = this.ball;
     b.carrierIndex = -1;
     p.hasBall = false;
@@ -745,6 +805,7 @@ export class PhysicsWorld {
     b.vz = dirZ * speed;
     b.vy = vy;
     b.spinY = spinY;
+    b.shotStyle = isPass ? '' : shotStyle;
     b.lastPassTeam = isPass ? p.team : '';
 
     this.intendedReceiverIndex = targetIndex;
@@ -803,22 +864,25 @@ export class PhysicsWorld {
     this._releaseBall(p, kx, kz, speed, 0.45, 0, target.index, true, false);
   }
 
-  _executeLoftOrChip(p, charge = 0.25) {
+  _executeLoftOrChip(p, charge = 0.25, forceChip = false) {
     const oppGoalX = p.team === MATCH.TEAM_BLUE ? PITCH.HALF_W : -PITCH.HALF_W;
     const distToGoal = Math.hypot(oppGoalX - p.x, p.z);
     const facingGoal = (oppGoalX - p.x) * p.aimX > 0;
+    const c = Math.max(0, Math.min(1, charge));
 
-    if (distToGoal < 21.0 && facingGoal) {
-      // PES Chip Shot over rushing keeper
+    if (forceChip || (distToGoal < 24.0 && facingGoal)) {
+      // PES chip shot: floats up over a rushing keeper and drops into the net
+      const targetZ = Math.max(-3.2, Math.min(3.2, p.aimZ * 4.5));
       const dx = oppGoalX - p.x;
-      const dz = Math.max(-3.0, Math.min(3.0, p.aimZ * 6.0 - p.z * 0.2)) - p.z * 0.5;
+      const dz = targetZ - p.z;
       const len = Math.hypot(dx, dz) || 1;
       const kx = dx / len;
       const kz = dz / len;
-      const speed = 15.5 + charge * 4.5;
+      const speed = 12.5 + c * 5.0;               // calibrated 12.5 .. 17.5 m/s
+      const vy = PHYSICS.CHIP_SHOT_VY + c * 1.6;  // 8.8 .. 10.4 m/s lift
       p.facingX = kx;
       p.facingZ = kz;
-      this._releaseBall(p, kx, kz, speed, PHYSICS.CHIP_SHOT_VY, 0, -1, false, true);
+      this._releaseBall(p, kx, kz, speed, vy, 0, -1, false, true, 'chip');
       return;
     }
 
@@ -841,53 +905,67 @@ export class PhysicsWorld {
   }
 
   _executePesShot(p, charge) {
+    // Power shot: low blast, PES-assisted aim toward the opponent goal
     const oppGoalX = p.team === MATCH.TEAM_BLUE ? PITCH.HALF_W : -PITCH.HALF_W;
     const isAttacking = (oppGoalX - p.x) * p.aimX > -0.25;
-    const inp = this.inputs[p.index];
-    
+    const c = Math.max(0, Math.min(1, charge));
+
     let kx = p.aimX;
     let kz = p.aimZ;
-    let spinY = 0;
-    let vy = 0.8 + charge * 3.8;
-    let speedMult = 1.0;
-    
+
     if (isAttacking) {
-      // Power vs Finesse Logic
-      const isFinesse = inp.finesseJustReleased || (inp.finesseHeld && charge > 0);
-      
-      if (isFinesse) {
-        // Banana Curl: Aims ~16deg outside far post and curls in strong
-        const oppositeZ = p.z > 0 ? -PITCH.GOAL_HALF_W : PITCH.GOAL_HALF_W;
-        const angleOffset = 16 * (Math.PI / 180);
-        const targetAngle = Math.atan2(oppositeZ - p.z, oppGoalX - p.x) + (p.team === MATCH.TEAM_BLUE ? angleOffset : -angleOffset);
-        kx = Math.cos(targetAngle);
-        kz = Math.sin(targetAngle);
-        spinY = (p.team === MATCH.TEAM_BLUE ? -12.5 : 12.5);
-        speedMult = 0.85; // Slightly slower for technique
-      } else {
-        // Standard assisted Power Shot
-        const cornerZ = Math.max(-3.45, Math.min(3.45, p.aimZ * 4.6));
-        const gx = oppGoalX - p.x;
-        const gz = cornerZ - p.z;
-        const gLen = Math.hypot(gx, gz) || 1;
-        const goalDirX = gx / gLen;
-        const goalDirZ = gz / gLen;
-        kx = p.aimX * 0.45 + goalDirX * 0.55;
-        kz = p.aimZ * 0.45 + goalDirZ * 0.55;
-        const len = Math.hypot(kx, kz) || 1;
-        kx /= len;
-        kz /= len;
-        const cross = kx * (0 - p.z) - kz * (oppGoalX - p.x);
-        spinY = (cross >= 0 ? 1 : -1) * PHYSICS.FINESSE_SPIN * (0.4 + 0.6 * charge);
-      }
+      const cornerZ = Math.max(-3.45, Math.min(3.45, p.aimZ * 4.6));
+      const gx = oppGoalX - p.x;
+      const gz = cornerZ - p.z;
+      const gLen = Math.hypot(gx, gz) || 1;
+      const goalDirX = gx / gLen;
+      const goalDirZ = gz / gLen;
+
+      kx = p.aimX * 0.45 + goalDirX * 0.55;
+      kz = p.aimZ * 0.45 + goalDirZ * 0.55;
+      const len = Math.hypot(kx, kz) || 1;
+      kx /= len;
+      kz /= len;
     }
-    
+
     p.facingX = kx;
     p.facingZ = kz;
-    
+
+    const speed = PHYSICS.SHOT_MIN_SPEED + (PHYSICS.SHOT_MAX_SPEED - PHYSICS.SHOT_MIN_SPEED) * c;
+    const vy = 0.8 + c * 3.8;
+    this._releaseBall(p, kx, kz, speed, vy, 0, -1, false, false, 'power');
+  }
+
+  _executeFinesseShot(p, charge) {
+    // Finesse banana curl: ~16 degrees outside the far post, curling hard back inside
     const c = Math.max(0, Math.min(1, charge));
-    const speed = (PHYSICS.SHOT_MIN_SPEED + (PHYSICS.SHOT_MAX_SPEED - PHYSICS.SHOT_MIN_SPEED) * c) * speedMult;
-    this._releaseBall(p, kx, kz, speed, vy, spinY, -1, false, false);
+    const oppGoalX = p.team === MATCH.TEAM_BLUE ? PITCH.HALF_W : -PITCH.HALF_W;
+    const attackSign = p.team === MATCH.TEAM_BLUE ? 1 : -1;
+
+    // Far post = the post on the opposite side from the shooter
+    const farPostZ = p.z >= 0 ? -PITCH.GOAL_HALF_W + 0.45 : PITCH.GOAL_HALF_W - 0.45;
+    const gx = oppGoalX - p.x;
+    const gz = farPostZ - p.z;
+
+    // Rotate the aim line away from goal centre so the shot starts wide of the post
+    const outSign = (gz >= 0 ? 1 : -1) * attackSign;
+    const angle = Math.atan2(gz, gx) + outSign * (16 * Math.PI / 180);
+    const kx = Math.cos(angle);
+    const kz = Math.sin(angle);
+
+    // Magnus spin bends the flight back toward the goal mouth
+    const perpX = -kz;
+    const perpZ = kx;
+    const inwardX = oppGoalX - p.x;
+    const inwardZ = -p.z;
+    const spinY = (perpX * inwardX + perpZ * inwardZ) >= 0 ? PHYSICS.FINESSE_SPIN : -PHYSICS.FINESSE_SPIN;
+
+    p.facingX = kx;
+    p.facingZ = kz;
+
+    const speed = PHYSICS.FINESSE_MIN_SPEED + (PHYSICS.FINESSE_MAX_SPEED - PHYSICS.FINESSE_MIN_SPEED) * c;
+    const vy = 0.7 + c * 2.1;
+    this._releaseBall(p, kx, kz, speed, vy, spinY, -1, false, false, 'finesse');
   }
 
   _recordTouch(p, isShot, dirX, dirZ, speed) {
@@ -929,21 +1007,27 @@ export class PhysicsWorld {
           mz /= mLen;
         }
 
-        let accel = PHYSICS.PLAYER_ACCEL;
+        const speedScale = p.speedScale || 1;
+        let accel = PHYSICS.PLAYER_ACCEL * speedScale;
         if (p.hasBall) accel *= PHYSICS.DRIBBLE_SPEED_MULT;
         if (inp.sprintHeld && !p.sprintExhausted && p.stamina > 0.5 && mLen > 0.08) {
           accel *= PHYSICS.PLAYER_SPRINT_MULT;
         }
         if (p.kickCharge > 0) accel *= 0.90;
+        // Jockey assist: pressing without the ball keeps the defender balanced and controlled
+        const jockeying = inp.pressHeld && !p.hasBall && b.carrierIndex >= 0 &&
+          this.players[b.carrierIndex].team !== p.team;
+        if (jockeying) accel *= 0.90;
 
         p.vx = p.vx * playerDamp + mx * accel * dt;
         p.vz = p.vz * playerDamp + mz * accel * dt;
 
-        let maxSpd = PHYSICS.PLAYER_BASE_SPEED;
+        let maxSpd = PHYSICS.PLAYER_BASE_SPEED * speedScale;
         if (p.hasBall) maxSpd *= PHYSICS.DRIBBLE_SPEED_MULT;
         if (inp.sprintHeld && !p.sprintExhausted && p.stamina > 0.5) {
           maxSpd *= PHYSICS.PLAYER_SPRINT_MULT;
         }
+        if (jockeying) maxSpd *= 0.84;
         const spd = Math.hypot(p.vx, p.vz);
         if (spd > maxSpd) {
           const s = maxSpd / spd;
@@ -976,13 +1060,16 @@ export class PhysicsWorld {
         if (i === j) continue;
         const opp = this.players[j];
         if (!opp.active || opp.team === p.team) continue;
+        if (opp.stunTimer > 0) continue;
         const dist = Math.hypot(p.x - opp.x, p.z - opp.z);
         if (dist < p.r + opp.r + 0.12) {
-          opp.stunTimer = 2.0;
+          opp.stunTimer = 0.65;
+          opp.contestCooldown = Math.max(opp.contestCooldown, 0.9);
           // Penalty area check (box size approx 16.5m deep, width defined by HALF_H)
           // Own penalty box means sliding player is defending
           const inOwnBox = Math.abs(p.x) > PITCH.HALF_W - 9.5 && Math.abs(p.z) < 9.5 && (p.x * (p.team === MATCH.TEAM_BLUE ? -1 : 1) > 0);
-          if (inOwnBox) {
+          if (inOwnBox && !p.penaltyEmitted) {
+            p.penaltyEmitted = true;
             const penSpotX = (p.team === MATCH.TEAM_BLUE ? -1 : 1) * (PITCH.HALF_W - 6.6);
             this._emit('onPenalty', penSpotX, 0, 0, 1, 0, opp.team, -1, -1, false, false, false);
           }
@@ -1026,7 +1113,7 @@ export class PhysicsWorld {
         if (spd > 1.5) {
           const perpX = -b.vz / spd;
           const perpZ = b.vx / spd;
-          const mag = b.spinY * spd * PHYSICS.MAGNUS_ACCEL;
+          const mag = b.spinY * spd * PHYSICS.MAGNUS_ACCEL * MAGNUS_SPEED_NORM;
           b.vx += perpX * mag * dt;
           b.vz += perpZ * mag * dt;
           b.spinY *= Math.pow(0.992, dt * 60);
@@ -1072,26 +1159,61 @@ export class PhysicsWorld {
         this._resolvePlayerBall(p);
       }
     } else {
-      // Check sliding tackle steal against carrier
+      // Sliding tackle steals + physical front-foot contests against the carrier
+      const carrier = this.players[b.carrierIndex];
       for (let i = 0; i < 6; i++) {
         const p = this.players[i];
-        if (!p.active || p.index === b.carrierIndex) continue;
-        const carrier = this.players[b.carrierIndex];
-        if (!carrier || p.team === carrier.team) continue;
+        if (!p.active || p.index === b.carrierIndex || !carrier) continue;
+        if (p.team === carrier.team) continue;
 
-        if (p.slideTimer > 0) {
-          const dist = Math.hypot(b.x - p.x, b.z - p.z);
-          if (dist <= PHYSICS.SLIDE_REACH) {
-            carrier.stunTimer = PHYSICS.STEAL_STUN_SEC;
-            carrier.trapLockTimer = 0.55;
-            carrier.hasBall = false;
-            b.carrierIndex = -1;
-            p.trapLockTimer = 0.16;
-            b.vx = p.slideDirX * 9.5;
-            b.vz = p.slideDirZ * 9.5;
-            this._recordTouch(p, false, p.slideDirX, p.slideDirZ, 9.5);
-            this._emit('onTackle', b.x, 0.25, b.z, 0.9, 0, p.team, p.index, -1, false, false, false);
-            break;
+        const dx = b.x - p.x;
+        const dz = b.z - p.z;
+        const dist = Math.hypot(dx, dz);
+
+        if (p.slideTimer > 0 && dist <= PHYSICS.SLIDE_REACH) {
+          carrier.stunTimer = PHYSICS.STEAL_STUN_SEC;
+          carrier.trapLockTimer = 0.55;
+          carrier.hasBall = false;
+          b.carrierIndex = -1;
+          p.trapLockTimer = 0.16;
+          b.vx = p.slideDirX * 9.5;
+          b.vz = p.slideDirZ * 9.5;
+          b.shotStyle = '';
+          this._recordTouch(p, false, p.slideDirX, p.slideDirZ, 9.5);
+          this._emit('onTackle', b.x, 0.25, b.z, 0.9, 0, p.team, p.index, -1, false, false, false);
+          break;
+        }
+
+        // Front-foot contest: actual body-to-ball contact pokes it loose
+        if (dist < p.r + b.r + 0.08 && p.stunTimer <= 0 && p.contestCooldown <= 0) {
+          const inv = dist > 1e-5 ? 1 / dist : 0;
+          const nx = dx * inv;
+          const nz = dz * inv;
+          const facingBall = p.facingX * nx + p.facingZ * nz;
+          if (facingBall > 0.15) {
+            const pin = this.inputs[p.index];
+            const closing = (p.vx * nx + p.vz * nz) - (carrier.vx * nx + carrier.vz * nz);
+            if (pin.pressHeld || closing > 2.0) {
+              carrier.trapLockTimer = 0.35;
+              carrier.stunTimer = Math.max(carrier.stunTimer, 0.14);
+              carrier.hasBall = false;
+              b.carrierIndex = -1;
+              p.trapLockTimer = 0.10;
+              p.tackleCooldown = 0.40;
+              p.contestCooldown = 0.45;
+              p.kickAnim = 1.0;
+
+              const poke = 4.6 + Math.min(4.5, Math.max(0, closing) * 0.6);
+              b.vx = nx * poke + p.vx * 0.35;
+              b.vz = nz * poke + p.vz * 0.35;
+              b.y = 0;
+              b.vy = 0;
+              b.spinY = 0;
+              b.shotStyle = '';
+              this._recordTouch(p, false, nx, nz, poke);
+              this._emit('onTackle', b.x, 0.25, b.z, 0.55, 0, p.team, p.index, -1, false, false, false);
+              break;
+            }
           }
         }
       }
@@ -1132,30 +1254,29 @@ export class PhysicsWorld {
     const dx = b.x - p.x;
     const dz = b.z - p.z;
     const dist = Math.hypot(dx, dz);
-    
-    // 1. Handle 3D Height Blocking & Reach
-    const heightBlockLimit = p.isGK 
-      ? (Math.abs(p.x) > PITCH.HALF_W - 2.4 ? 2.40 : 1.52) // GK on line reach 2.4m, Rushing 1.52m
-      : 1.45; // Field players cap
-    
-    if (b.y > heightBlockLimit) {
-      // Too high to block/trap normally
-    } else {
-      // Carry out blocking logic’
+
+    // 3D vertical reach: GK on his line claws high balls, a rushing GK is beatable
+    // by a chip (only 1.52m reach), field players top out at 1.45m.
+    let reachY = 1.45;
+    if (p.isGK) {
+      const ownGoalX = p.team === MATCH.TEAM_BLUE ? -PITCH.HALF_W : PITCH.HALF_W;
+      const offLine = Math.abs(p.x - ownGoalX);
+      reachY = offLine <= 2.4 ? 2.40 : 1.52;
     }
-    
+
     // Sliding tackle poke on loose ball
     if (p.slideTimer > 0 && dist <= PHYSICS.SLIDE_REACH && b.y < 1.2) {
       b.vx = p.slideDirX * 11.5;
       b.vz = p.slideDirZ * 11.5;
+      b.shotStyle = '';
       this._recordTouch(p, false, p.slideDirX, p.slideDirZ, 11.5);
       this._emit('onTackle', b.x, 0.25, b.z, 0.8, 0, p.team, p.index, -1, false, false, false);
       return;
     }
-    
+
     const trapDist = p.r + b.r + PHYSICS.CONTROL_REACH;
     const blockDist = p.isGK ? p.r + b.r + 0.16 : p.r + b.r;
-    if (dist > Math.max(trapDist, blockDist) || b.y > heightBlockLimit) return;
+    if (dist > Math.max(trapDist, blockDist) || b.y > reachY) return;
     
     const bSpd = Math.hypot(b.vx, b.vz);
     const isFriendlyPass = b.lastPassTeam === p.team;
@@ -1172,6 +1293,7 @@ export class PhysicsWorld {
       b.y = 0;
       b.vy = 0;
       b.spinY = 0;
+      b.shotStyle = '';
       b.lastPassTeam = '';
       this.intendedReceiverIndex = -1;
       this._recordTouch(p, false, p.facingX, p.facingZ, bSpd);
@@ -1203,6 +1325,8 @@ export class PhysicsWorld {
   }
 
   _collideCirclePost(ent, post, restitution, emitEvent) {
+    // Posts and crossbar only exist up to the goal frame height
+    if (ent.y > PITCH.GOAL_HEIGHT + PITCH.POST_RADIUS) return;
     const dx = ent.x - post.x;
     const dz = ent.z - post.z;
     const minDist = ent.r + PITCH.POST_RADIUS;
@@ -1332,22 +1456,41 @@ export class PhysicsWorld {
     const b = this.ball;
     if (Math.abs(b.z) >= PITCH.GOAL_HALF_W - 0.05) return;
 
-    // Crossbar check at goal line
-    if (Math.abs(b.x) >= PITCH.HALF_W - b.r && b.y > 2.75 && b.y <= 3.05 && Math.abs(b.z) < PITCH.GOAL_HALF_W) {
-      b.vy = -b.vy * 0.5;
-      b.vx = -b.vx * 0.6;
-      this._emit('onPostHit', b.x, b.y, b.z, Math.min(1, Math.hypot(b.vx, b.vz) / 20), Math.round(Math.hypot(b.vx, b.vz) * 3.6), '', -1, -1, false, false, false);
-      return;
-    }
-    
+    // Only judge the frame where the ball actually crosses the goal line
+    const rightLine = PITCH.HALF_W + b.r * 0.45;
+    const leftLine = -PITCH.HALF_W - b.r * 0.45;
     let scoringTeam = '';
-    if (b.x < -PITCH.HALF_W - b.r * 0.45) {
-      scoringTeam = MATCH.TEAM_RED;
-    } else if (b.x > PITCH.HALF_W + b.r * 0.45) {
+    let lineX = 0;
+    if (b.x > rightLine && b.prevX <= rightLine) {
       scoringTeam = MATCH.TEAM_BLUE;
+      lineX = PITCH.HALF_W;
+    } else if (b.x < leftLine && b.prevX >= leftLine) {
+      scoringTeam = MATCH.TEAM_RED;
+      lineX = -PITCH.HALF_W;
     } else {
       return;
     }
+
+    // Height of the ball at the instant it crossed the line
+    let yCross = b.y;
+    const dxStep = b.x - b.prevX;
+    if (Math.abs(dxStep) > 1e-6) {
+      const t = (lineX - b.prevX) / dxStep;
+      if (t >= 0 && t <= 1) yCross = b.prevY + (b.y - b.prevY) * t;
+    }
+
+    // Crossbar: 2.75m < y <= 3.05m rattles the frame and bounces out
+    if (yCross > PITCH.GOAL_HEIGHT && yCross <= PITCH.GOAL_HEIGHT + 0.30) {
+      const side = lineX > 0 ? 1 : -1;
+      b.x = side * (PITCH.HALF_W - b.r - 0.02);
+      b.vx = -side * Math.abs(b.vx) * 0.55;
+      b.vy = -Math.abs(b.vy) * 0.35 - 1.2;
+      this._emit('onPostHit', side * PITCH.HALF_W, PITCH.GOAL_HEIGHT, b.z, 0.85, Math.round(Math.abs(b.vx) * 3.6), '', -1, -1, false, false, false);
+      return;
+    }
+
+    // Over the bar: never a goal
+    if (yCross > PITCH.GOAL_HEIGHT) return;
 
     this.goalLocked = true;
     b.carrierIndex = -1;
@@ -1467,6 +1610,9 @@ export class PhysicsWorld {
     this.scoreBlue = snap.sb ?? this.scoreBlue;
     this.scoreRed = snap.sr ?? this.scoreRed;
     const b = this.ball;
+    b.prevX = b.x;
+    b.prevY = b.y;
+    b.prevZ = b.z;
     b.carrierIndex = snap.ci ?? -1;
     b.x = snap.bx ?? b.x;
     b.y = snap.by ?? b.y;
@@ -1477,6 +1623,9 @@ export class PhysicsWorld {
       for (let i = 0; i < 6 && i < snap.p.length; i++) {
         const s = snap.p[i];
         const p = this.players[i];
+        p.prevX = p.x;
+        p.prevY = p.y;
+        p.prevZ = p.z;
         p.x = s[0];
         p.z = s[1];
         p.vx = s[2];
