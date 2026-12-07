@@ -556,6 +556,23 @@ export class HUD {
     this._onFullscreenChange = () => this._syncFullscreenState();
     document.addEventListener('fullscreenchange', this._onFullscreenChange);
     document.addEventListener('webkitfullscreenchange', this._onFullscreenChange);
+
+    // F11: doğrudan tam ekran (tarayıcı yakalarsa da kendi tam ekranı devreye girer;
+    // yakalayamazsa sayfa içi Fullscreen API ile biz açarız).
+    this._onFullscreenKey = (ev) => {
+      if (ev.code !== 'F11') return;
+      ev.preventDefault();
+      try {
+        Promise.resolve(toggleFullscreen()).then(
+          () => this._syncFullscreenState(),
+          () => this._syncFullscreenState()
+        );
+      } catch {
+        // yoksay: tarayıcının kendi F11'i yine de çalışır
+      }
+    };
+    window.addEventListener('keydown', this._onFullscreenKey);
+
     this._syncFullscreenState();
   }
 

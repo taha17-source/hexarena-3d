@@ -12,10 +12,18 @@ export class RenderScale {
     this.onChange = onChange || null;
     this.onDowngradeTier = onDowngradeTier || null;
 
-    const dpr = Math.min(window.devicePixelRatio || 1, 2.0);
-    this.current = Math.min(this.max, Math.max(this.min, Math.min(start, dpr)));
+    // Dokunmatik (mobil) cihazda preset başlangıcı yerine cihaz çözünürlüğüyle
+    // başlanır; 1.15x sabit ölçek HiDPI telefonda pikselli görünüyordu.
+    // Governor gerekirse aşağı iner. Adımlar da mobilde daha büyük (daha az salınım).
+    this._isTouch = Boolean(
+      (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches) ||
+      (typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0)
+    );
+    this._stepSize = this._isTouch ? 0.25 : 0.125;
+
+    this.current = this._initialScale(start);
     this.levels = [];
-    for (let v = this.min; v < this.max - 1e-4; v += 0.125) {
+    for (let v = this.min; v < this.max - 1e-4; v += this._stepSize) {
       this.levels.push(Number(v.toFixed(3)));
     }
     this.levels.push(this.max);
@@ -53,14 +61,22 @@ export class RenderScale {
     if (typeof max === 'number') this.max = Math.max(this.min, max);
     if (typeof autoLock60 === 'boolean') this.autoLock60 = autoLock60;
     this.levels.length = 0;
-    for (let v = this.min; v < this.max - 1e-4; v += 0.125) {
+    for (let v = this.min; v < this.max - 1e-4; v += this._stepSize) {
       this.levels.push(Number(v.toFixed(3)));
     }
     this.levels.push(this.max);
     if (typeof start === 'number') {
-      const dpr = Math.min(window.devicePixelRatio || 1, 2.0);
-      this._apply(Math.min(this.max, Math.max(this.min, Math.min(start, dpr))), false);
+      this._apply(this._initialScale(start), false);
     }
+  }
+
+  _initialScale(start) {
+    const dprRaw = window.devicePixelRatio || 1;
+    if (this._isTouch) {
+      return Math.min(this.max, Math.max(this.min, Math.min(dprRaw, 2.25)));
+    }
+    const dpr = Math.min(dprRaw, 2.0);
+    return Math.min(this.max, Math.max(this.min, Math.min(start, dpr)));
   }
 
   begin() {

@@ -832,7 +832,11 @@ export class Arena3D {
     this.quality = presetKey || 'auto';
     const preset = QUALITY_PRESETS[this.quality] || QUALITY_PRESETS.auto;
     this.renderer.shadowMap.enabled = Boolean(preset.shadows);
-    this.dirLight.castShadow = Boolean(preset.shadows);
+    // Mobilde (auto) gölge kapalı: çözünürlük/adımlar net kalır, kare akıcı olur.
+    const isTouch = (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches)
+      || (typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0);
+    const touchAuto = isTouch && this.quality === 'auto';
+    this.dirLight.castShadow = Boolean(preset.shadows) && !touchAuto;
     this.crowdInstanced.visible = Boolean(preset.crowd);
   }
 

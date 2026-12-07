@@ -79,8 +79,8 @@ export const MATCH = {
 };
 
 export const QUALITY_PRESETS = {
-  auto: { label: 'Otomatik (60+ FPS Kilidi)', minScale: 0.68, maxScale: 1.4, startScale: 1.15, shadows: true, crowd: true, aa: true },
+  auto: { label: 'Otomatik (60+ FPS Kilidi)', minScale: 0.68, maxScale: 2.0, startScale: 1.15, shadows: true, crowd: true, aa: true },
   low: { label: 'Düşük (Maksimum Hız)', minScale: 0.65, maxScale: 0.95, startScale: 0.85, shadows: false, crowd: false, aa: false },
   medium: { label: 'Orta (Dengeli 60 FPS)', minScale: 0.75, maxScale: 1.15, startScale: 1.0, shadows: true, crowd: true, aa: false },
-  ultra: { label: 'Ultra (Yüksek Kalite)', minScale: 0.85, maxScale: 1.5, startScale: 1.35, shadows: true, crowd: true, aa: true },
+  ultra: { label: 'Ultra (Yüksek Kalite)', minScale: 0.85, maxScale: 2.5, startScale: 1.35, shadows: true, crowd: true, aa: true },
 };
