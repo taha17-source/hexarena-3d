@@ -183,7 +183,7 @@ export class Controls {
   _syncTouchVisibility() {
     if (!this.mobileRoot) return;
     // Oyun yalnızca mobil düzendedir: maçta dokunmatik arayüz her zaman görünür.
-    const shouldShow = this.enabled && this.touchMode !== 'off';
+    const shouldShow = this.enabled;
     if (this._touchVisible === shouldShow) return;
     this._touchVisible = shouldShow;
     this.mobileRoot.classList.toggle('hidden', !shouldShow);
