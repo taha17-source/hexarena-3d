@@ -262,13 +262,17 @@ export class Game {
         this.hud?.showToast?.('🚨 PENALTI! Faul yapılan takım topu alıyor', 'error', 2200);
         const b = this.physics.ball;
         const spotX = ev.x || 0;
-        let best = -1;
-        let bestD = 1e9;
-        for (let i = 0; i < 6; i++) {
-          const p = this.physics.players[i];
-          if (!p.active || p.team !== ev.team || p.isGK) continue;
-          const d = Math.abs(p.x - spotX) + Math.abs(p.z);
-          if (d < bestD) { bestD = d; best = i; }
+        // Penaltıyı faulü yiyen oyuncu kullanır; yoksa en yakın saha oyuncusu
+        let best = ev.playerIndex >= 0 ? ev.playerIndex : -1;
+        if (best >= 0 && (!this.physics.players[best] || this.physics.players[best].team !== ev.team || !this.physics.players[best].active)) best = -1;
+        if (best < 0) {
+          let bestD = 1e9;
+          for (let i = 0; i < 6; i++) {
+            const p = this.physics.players[i];
+            if (!p.active || p.team !== ev.team || p.isGK) continue;
+            const d = Math.abs(p.x - spotX) + Math.abs(p.z);
+            if (d < bestD) { bestD = d; best = i; }
+          }
         }
         if (best >= 0) {
           const p = this.physics.players[best];
@@ -301,20 +305,42 @@ export class Game {
         Sfx.whistle('kickoff');
         this.hud?.showToast?.('🚨 FAUL! Serbest vuruş', 'error', 2000);
         const b = this.physics.ball;
-        let best = -1;
-        let bestD = 1e9;
+        // Frikik faulün olduğu yerden değil, en yakın rakipten 2m geriye açılır;
+        // kullanan oyuncu faulü yiyenin kendisidir.
+        let sx = ev.x;
+        let sz = ev.z;
+        let nearOppD = 1e9;
+        let ndx = 0;
+        let ndz = 1;
         for (let i = 0; i < 6; i++) {
-          const pp = this.physics.players[i];
-          if (!pp.active || pp.team !== ev.team || pp.isGK) continue;
-          const dd = Math.hypot(pp.x - ev.x, pp.z - ev.z);
-          if (dd < bestD) { bestD = dd; best = i; }
+          const op = this.physics.players[i];
+          if (!op.active || op.team === ev.team) continue;
+          const dx = sx - op.x;
+          const dz = sz - op.z;
+          const d = Math.hypot(dx, dz);
+          if (d < nearOppD && d > 1e-4) { nearOppD = d; ndx = dx / d; ndz = dz / d; }
+        }
+        if (nearOppD < 1e8) {
+          sx = Math.max(-PITCH.HALF_W + 1.2, Math.min(PITCH.HALF_W - 1.2, sx + ndx * 2.0));
+          sz = Math.max(-PITCH.HALF_H + 1.2, Math.min(PITCH.HALF_H - 1.2, sz + ndz * 2.0));
+        }
+        let best = ev.playerIndex >= 0 ? ev.playerIndex : -1;
+        if (best >= 0 && (!this.physics.players[best] || this.physics.players[best].team !== ev.team || !this.physics.players[best].active)) best = -1;
+        if (best < 0) {
+          let bestD = 1e9;
+          for (let i = 0; i < 6; i++) {
+            const pp = this.physics.players[i];
+            if (!pp.active || pp.team !== ev.team || pp.isGK) continue;
+            const dd = Math.hypot(pp.x - sx, pp.z - sz);
+            if (dd < bestD) { bestD = dd; best = i; }
+          }
         }
         if (best >= 0) {
           const pp = this.physics.players[best];
-          b.x = ev.x; b.z = ev.z; b.y = 0; b.vx = 0; b.vy = 0; b.vz = 0; b.spinY = 0;
+          b.x = sx; b.z = sz; b.y = 0; b.vx = 0; b.vy = 0; b.vz = 0; b.spinY = 0;
           b.carrierIndex = best;
           b.shotStyle = '';
-          pp.x = ev.x; pp.z = ev.z; pp.vx = 0; pp.vz = 0;
+          pp.x = sx; pp.z = sz; pp.vx = 0; pp.vz = 0;
           pp.hasBall = true; pp.trapLockTimer = 0; pp.stunTimer = 0;
         }
         this._beginRestartPause();

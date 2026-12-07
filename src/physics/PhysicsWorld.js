@@ -1235,11 +1235,11 @@ export class PhysicsWorld {
             const inOwnBox = Math.abs(p.x) > PITCH.HALF_W - 9.5 && Math.abs(p.z) < 9.5 && (p.x * (p.team === MATCH.TEAM_BLUE ? -1 : 1) > 0);
             if (inOwnBox) {
               const penSpotX = (p.team === MATCH.TEAM_BLUE ? -1 : 1) * (PITCH.HALF_W - 6.6);
-              this._emit('onPenalty', penSpotX, 0, 0, 1, 0, opp.team, -1, -1, false, false, false);
+              this._emit('onPenalty', penSpotX, 0, 0, 1, 0, opp.team, opp.index, -1, false, false, false);
             } else {
               const fkX = Math.max(-PITCH.HALF_W + 2, Math.min(PITCH.HALF_W - 2, opp.x));
               const fkZ = Math.max(-PITCH.HALF_H + 2, Math.min(PITCH.HALF_H - 2, opp.z));
-              this._emit('onFreeKick', fkX, 0, fkZ, 1, 0, opp.team, -1, -1, false, false, false, 'free-kick');
+              this._emit('onFreeKick', fkX, 0, fkZ, 1, 0, opp.team, opp.index, -1, false, false, false, 'free-kick');
             }
           }
         }
