@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#070b14" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>HexArena 3D — PES Tarzı 3v3 Stadyum Futbolu</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.185.1/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.185.1/examples/jsm/"
+      }
+    }
+  </script>
+  <link rel="stylesheet" href="/src/ui/hud.css" />
+</head>
+<body>
+  <canvas id="game" aria-label="HexArena 3D Stadyum"></canvas>
+
+  <!-- Live Telemetry Badge -->
+  <div id="fpsBadge" class="fps-badge" aria-live="off">
+    <span class="fps-dot" id="fpsDot"></span>
+    <span id="fpsVal" class="mono">60 FPS</span>
+    <span class="fps-sep">·</span>
+    <span id="frameTimeVal" class="mono">16.6 ms</span>
+    <span class="fps-sep" id="pingSep">·</span>
+    <span id="pingVal" class="mono">12 ms</span>
+    <span class="fps-sep">·</span>
+    <span id="scaleVal" class="mono">1.15x</span>
+  </div>
+
+  <!-- In-Game Non-Blocking HUD -->
+  <div id="hud" class="hud hidden">
+    <div id="roomBadge" class="room-badge hidden" title="Oda kodunu kopyala" style="pointer-events:auto;">
+      <span class="room-badge-label">ODA</span>
+      <strong id="roomCodeText" class="mono">-----</strong>
+      <span class="room-copy-icon">📋</span>
+    </div>
+
+    <div class="hud-top">
+
+      <div class="scoreboard" role="status" aria-label="Skor Tablosu">
+        <div class="team-pill team-blue">
+          <span class="team-tag">MAVİ</span>
+          <span id="scoreBlue" class="team-score mono">0</span>
+        </div>
+        <div class="clock-pill">
+          <span id="matchClock" class="clock-time mono">03:00</span>
+          <span id="matchPhase" class="clock-phase">3v3 MAÇ</span>
+        </div>
+        <div class="team-pill team-red">
+          <span id="scoreRed" class="team-score mono">0</span>
+          <span class="team-tag">KIRMIZI</span>
+        </div>
+      </div>
+
+      <div id="hudActions" class="hud-actions">
+        <button id="btnCamera" class="hud-icon-btn" type="button" title="Kamera Modu (C)">
+          <span>📷</span><span class="btn-label" id="btnCameraLabel">Yayın</span>
+        </button>
+        <button id="btnMute" class="hud-icon-btn" type="button" title="Sesi Aç/Kapat">
+          <span id="btnMuteIcon">🔊</span>
+        </button>
+        <button id="btnSettings" class="hud-icon-btn" type="button" title="Ayarlar (Esc)">
+          <span>⚙️</span>
+        </button>
+      </div>
+    </div>
+
+    <div id="toastArea" class="toast-area" aria-live="polite"></div>
+
+    <div id="countdownOverlay" class="countdown-overlay hidden">
+      <div id="countdownText" class="countdown-text">3</div>
+    </div>
+
+    <div id="playerMeterBar" class="player-meter-bar">
+      <div class="meter-group">
+        <div class="meter-head">
+          <span>🏃 DEPAR</span>
+          <span id="staminaPct" class="mono">100%</span>
+        </div>
+        <div class="meter-track">
+          <div id="staminaFill" class="meter-fill meter-stamina"></div>
+        </div>
+      </div>
+      <div class="meter-group">
+        <div class="meter-head">
+          <span>⚽ ŞUT GÜCÜ</span>
+          <span id="chargePct" class="mono">0%</span>
+        </div>
+        <div class="meter-track">
+          <div id="chargeFill" class="meter-fill meter-charge"></div>
+        </div>
+      </div>
+      <div id="controlsHint" class="controls-hint">
+        <span><b>WASD</b> Hareket</span>
+        <span><b>Sol Tık/Space</b> Şut/Kayma</span>
+        <span><b>Q</b> Plase</span>
+        <span><b>F</b> Aşırtma</span>
+        <span><b>Sağ Tık</b> Pas/Baskı</span>
+        <span><b>E</b> Ara Pas</span>
+        <span><b>Shift</b> Depar</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Goal Celebration Banner -->
+  <div id="goalBanner" class="goal-banner hidden" aria-live="assertive">
+    <div class="goal-banner-inner">
+      <div id="goalTag" class="goal-tag">MAVİ TAKIM</div>
+      <div id="goalTitle" class="goal-title">GOOOOL!</div>
+      <div id="goalSub" class="goal-sub">Şut Hızı: 98 km/sa</div>
+    </div>
+  </div>
+
+  <!-- Step 1: Account Login / Register Gate -->
+  <div id="authOverlay" class="overlay-backdrop">
+    <div class="auth-card">
+      <div class="lobby-header">
+        <div class="brand-badge">HEXARENA 3D</div>
+        <h1 class="lobby-title">HESAP &amp; KARİYER</h1>
+        <p class="lobby-subtitle">ELO sıralaması, gol/asist istatistikleri ve çevrimiçi 3v3 odalar</p>
+      </div>
+
+      <div class="auth-tabs">
+        <button id="tabAuthLogin" type="button" class="auth-tab active">GİRİŞ YAP</button>
+        <button id="tabAuthRegister" type="button" class="auth-tab">KAYIT OL</button>
+      </div>
+
+      <form id="authForm" class="auth-form" autocomplete="on">
+        <div class="field-col">
+          <label class="field-label" for="authUsername">KULLANICI ADI</label>
+          <input id="authUsername" class="esports-input" type="text" minlength="2" maxlength="18" placeholder="Örn: Taha10" required />
+        </div>
+        <div class="field-col">
+          <label class="field-label" for="authPassword">ŞİFRE</label>
+          <input id="authPassword" class="esports-input" type="password" minlength="3" maxlength="32" placeholder="En az 3 karakter" required />
+        </div>
+        <div id="authStatus" class="lobby-status hidden"></div>
+        <button id="btnAuthSubmit" type="submit" class="btn-primary-cta auth-submit-btn">
+          <span class="cta-icon">⚽</span>
+          <span><strong id="authSubmitLabel">GİRİŞ YAP VE SAHAYA ÇIK</strong></span>
+        </button>
+      </form>
+
+      <div class="auth-divider"><span>veya</span></div>
+      <button id="btnGuestContinue" type="button" class="btn-secondary guest-btn">👤 Misafir Olarak Devam Et</button>
+    </div>
+  </div>
+
+  <!-- Step 2: Main Lobby & Live Open Rooms Browser -->
+  <div id="lobbyOverlay" class="overlay-backdrop hidden">
+    <div class="lobby-card lobby-wide">
+      <!-- Top Profile Bar -->
+      <div class="profile-strip">
+        <div class="profile-identity">
+          <div class="profile-avatar">⚽</div>
+          <div>
+            <div class="profile-name-row">
+              <strong id="profName">Kaptan</strong>
+              <span id="profRank" class="rank-pill">Bronz</span>
+              <span id="profElo" class="elo-pill mono">1000 ELO</span>
+            </div>
+            <div id="profStatsLine" class="profile-stats-line">0 Maç · 0 Galibiyet · 0 Gol · 0 Asist</div>
+          </div>
+        </div>
+        <div class="profile-actions">
+          <button id="btnShowLeaderboard" type="button" class="btn-secondary btn-sm">🏆 Sıralama</button>
+          <button id="btnAuthLogout" type="button" class="btn-secondary btn-sm">🚪 Çıkış</button>
+        </div>
+      </div>
+
+      <!-- Standard Lobby View -->
+      <div id="lobbyMainGrid" class="lobby-main-grid">
+        <!-- Left Column: Match & Room Creation -->
+        <div class="lobby-col">
+          <button id="btnQuickMatch" class="btn-primary-cta" type="button">
+            <span class="cta-icon">⚡</span>
+            <span>
+              <strong>HIZLI 3v3 MAÇ</strong>
+              <small>Anında botlarla PES tarzı 3v3 sahaya çık</small>
+            </span>
+          </button>
+
+          <div class="room-create-box">
+            <div class="box-head">🏟️ ODA KUR (ARKADAŞINLA / AÇIK)</div>
+            <input id="inputRoomName" class="esports-input" type="text" maxlength="26" placeholder="Oda Adı (ör. Süper Lig 3v3)" />
+            <div class="room-create-opts">
+              <div id="selRoomVisibility" class="seg-group" data-key="roomVisibility">
+                <button type="button" class="seg-btn active" data-val="public">🌐 Açık Oda</button>
+                <button type="button" class="seg-btn" data-val="private">🔒 Kodlu Özel</button>
+              </div>
+              <button id="btnCreateRoom" class="btn-accent" type="button">ODA KUR</button>
+            </div>
+          </div>
+
+          <div class="room-join-row">
+            <input id="inputRoomCode" class="esports-input room-code-input mono" type="text" maxlength="5" placeholder="ODA KODU (5 HARF)" autocapitalize="characters" autocomplete="off" />
+            <button id="btnJoinRoom" class="btn-secondary" type="button">🔑 KODLA GİR</button>
+            <button id="btnFreePlay" class="btn-secondary" type="button">🎯 ANTRENMAN</button>
+          </div>
+
+          <div class="lobby-selectors">
+            <div class="selector-block">
+              <span class="field-label">ZORLUK</span>
+              <div id="selDifficulty" class="seg-group" data-key="difficulty">
+                <button type="button" class="seg-btn" data-val="easy">Kolay</button>
+                <button type="button" class="seg-btn active" data-val="normal">Normal</button>
+                <button type="button" class="seg-btn" data-val="legend">Efsane</button>
+              </div>
+            </div>
+            <div class="selector-block">
+              <span class="field-label">GRAFİK</span>
+              <div id="selQuality" class="seg-group" data-key="quality">
+                <button type="button" class="seg-btn active" data-val="auto">Oto 60+</button>
+                <button type="button" class="seg-btn" data-val="low">Düşük</button>
+                <button type="button" class="seg-btn" data-val="medium">Orta</button>
+                <button type="button" class="seg-btn" data-val="ultra">Ultra</button>
+              </div>
+            </div>
+            <div class="selector-block">
+              <span class="field-label">STADYUM</span>
+              <div id="selTheme" class="seg-group" data-key="theme">
+                <button type="button" class="seg-btn active" data-val="champions">Şampiyonlar</button>
+                <button type="button" class="seg-btn" data-val="daylight">Gündüz</button>
+                <button type="button" class="seg-btn" data-val="neon">Neon</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right Column: Live Open Rooms Browser -->
+        <div class="lobby-col open-rooms-col">
+          <div class="open-rooms-head">
+            <span>🌐 AÇIK ODALAR (CANLI)</span>
+            <button id="btnRefreshRooms" type="button" class="btn-secondary btn-xs">🔄 Yenile</button>
+          </div>
+          <div id="openRoomsList" class="open-rooms-list">
+            <div class="empty-rooms">Şu an açık oda yok — soldan bir oda kurabilir veya Hızlı 3v3 Maç başlatabilirsin.</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Inside-Room Waiting Panel (hidden until user creates/joins a room) -->
+      <div id="roomLobbyPanel" class="room-lobby-panel hidden">
+        <div class="room-lobby-top">
+          <div>
+            <div class="room-lobby-title" id="rlRoomName">Oda Adı</div>
+            <div class="room-lobby-sub">Oda Kodu: <strong id="rlRoomCode" class="mono">-----</strong> <button id="btnCopyRoomCode" type="button" class="btn-secondary btn-xs">📋 Kopyala</button></div>
+          </div>
+          <div class="room-lobby-actions">
+            <button id="btnSwitchTeam" type="button" class="btn-secondary">🔄 Takım Değiş</button>
+            <button id="btnLeaveRoomLobby" type="button" class="btn-danger">🚪 Odadan Ayrıl</button>
+          </div>
+        </div>
+
+        <div class="room-teams-grid">
+          <div class="room-team-card team-blue-card">
+            <div class="rtc-head">MAVİ TAKIM (3)</div>
+            <div id="rlBlueSlots" class="rtc-slots"></div>
+          </div>
+          <div class="room-team-card team-red-card">
+            <div class="rtc-head">KIRMIZI TAKIM (3)</div>
+            <div id="rlRedSlots" class="rtc-slots"></div>
+          </div>
+        </div>
+
+        <div class="room-lobby-footer">
+          <span id="rlBotNotice" class="room-bot-notice">Boş slotlar akıllı 3v3 botlarla doldurulur.</span>
+          <button id="btnStartRoomMatch" type="button" class="btn-primary-cta room-start-btn">
+            <span class="cta-icon">⚽</span>
+            <span><strong>MAÇI BAŞLAT</strong></span>
+          </button>
+        </div>
+      </div>
+
+      <div id="lobbyStatus" class="lobby-status hidden" role="status"></div>
+    </div>
+  </div>
+
+  <!-- Leaderboard Modal -->
+  <div id="leaderboardModal" class="overlay-backdrop hidden">
+    <div class="drawer-card">
+      <div class="drawer-header">
+        <h2>🏆 LİDERLİK TABLOSU</h2>
+        <button id="btnCloseLeaderboard" class="hud-icon-btn" type="button" aria-label="Kapat">✕</button>
+      </div>
+      <div id="leaderboardBody" class="leaderboard-body"></div>
+    </div>
+  </div>
+
+  <!-- Post-Match MVP & Stats Overlay -->
+  <div id="postMatchOverlay" class="overlay-backdrop hidden">
+    <div class="postmatch-card">
+      <div class="pm-header">
+        <div id="pmResultBadge" class="pm-badge">MAÇ SONUCU</div>
+        <h2 id="pmHeadline" class="pm-headline">MAVİ TAKIM KAZANDI!</h2>
+        <div id="pmFinalScore" class="pm-score mono">3 - 1</div>
+      </div>
+
+      <div class="pm-mvp-box">
+        <span class="pm-mvp-crown">👑 MAÇIN ADAMI (MVP)</span>
+        <strong id="pmMvpName" class="pm-mvp-name">Kaptan</strong>
+        <span id="pmMvpSummary" class="pm-mvp-stats">2 Gol · 1 Asist · 5 Şut</span>
+      </div>
+
+      <div class="pm-stats-grid">
+        <div class="pm-stat"><span class="pm-stat-lbl">GOL</span><strong id="statGoals" class="mono">0</strong></div>
+        <div class="pm-stat"><span class="pm-stat-lbl">ASİST</span><strong id="statAssists" class="mono">0</strong></div>
+        <div class="pm-stat"><span class="pm-stat-lbl">ŞUT</span><strong id="statShots" class="mono">0</strong></div>
+        <div class="pm-stat"><span class="pm-stat-lbl">KURTARIŞ</span><strong id="statSaves" class="mono">0</strong></div>
+        <div class="pm-stat"><span class="pm-stat-lbl">PAS</span><strong id="statPasses" class="mono">0</strong></div>
+        <div class="pm-stat"><span class="pm-stat-lbl">TOPA SAHİP</span><strong id="statPossession" class="mono">50% - 50%</strong></div>
+      </div>
+
+      <div class="pm-actions">
+        <button id="btnRematch" class="btn-primary-cta" type="button">
+          <span class="cta-icon">🔁</span>
+          <span><strong>TEKRAR OYNA</strong></span>
+        </button>
+        <button id="btnBackToLobby" class="btn-secondary" type="button">🏠 LOBİYE DÖN</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Settings Drawer -->
+  <div id="settingsDrawer" class="overlay-backdrop hidden">
+    <div class="drawer-card">
+      <div class="drawer-header">
+        <h2>⚙️ OYUN AYARLARI</h2>
+        <button id="btnCloseSettings" class="hud-icon-btn" type="button" aria-label="Kapat">✕</button>
+      </div>
+
+      <div class="drawer-body">
+        <div class="drawer-row">
+          <span class="field-label">GRAFİK KALİTESİ</span>
+          <div id="setQuality" class="seg-group" data-key="quality">
+            <button type="button" class="seg-btn active" data-val="auto">Oto 60+</button>
+            <button type="button" class="seg-btn" data-val="low">Düşük</button>
+            <button type="button" class="seg-btn" data-val="medium">Orta</button>
+            <button type="button" class="seg-btn" data-val="ultra">Ultra</button>
+          </div>
+        </div>
+
+        <div class="drawer-row">
+          <span class="field-label">DOKUNMATİK KONTROLLER</span>
+          <div id="setTouchMode" class="seg-group" data-key="touchMode">
+            <button type="button" class="seg-btn active" data-val="auto">Oto</button>
+            <button type="button" class="seg-btn" data-val="on">Açık</button>
+            <button type="button" class="seg-btn" data-val="off">Kapalı</button>
+          </div>
+        </div>
+
+        <div class="drawer-row">
+          <span class="field-label">KAMERA AÇISI</span>
+          <div id="setCameraMode" class="seg-group" data-key="cameraMode">
+            <button type="button" class="seg-btn active" data-val="broadcast">Yayın</button>
+            <button type="button" class="seg-btn" data-val="follow">Takip</button>
+            <button type="button" class="seg-btn" data-val="top">Kuşbakışı</button>
+          </div>
+        </div>
+
+        <div class="drawer-row">
+          <div class="slider-head">
+            <span class="field-label">SES DÜZEYİ</span>
+            <span id="setVolumePct" class="mono">85%</span>
+          </div>
+          <div class="audio-controls-row">
+            <input id="setVolumeSlider" class="esports-slider" type="range" min="0" max="100" value="85" />
+            <button id="setMuteBtn" class="btn-secondary btn-sm" type="button">🔊 Açık</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="drawer-footer">
+        <button id="btnLeaveMatch" class="btn-danger" type="button">🚪 MAÇTAN ÇIK (LOBİ)</button>
+        <button id="btnResumeMatch" class="btn-accent" type="button">▶ DEVAM ET</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Mobile PES (eFootball Classic) Landscape Touch Controls -->
+  <div id="mobileControls" class="mobile-controls hidden" aria-hidden="true">
+    <div id="mcTopPills" class="mc-top-pills">
+      <button id="btnTouchCam" class="mc-pill-btn" type="button">📷 Kamera</button>
+      <button id="btnTouchSettings" class="mc-pill-btn" type="button">⚙️ Ayar</button>
+    </div>
+
+    <div id="mcLeftZone" class="mc-left-zone">
+      <div id="mcStick" class="mc-stick">
+        <div id="mcKnob" class="mc-knob"></div>
+      </div>
+    </div>
+
+    <div id="mcRightZone" class="mc-right-zone">
+      <button id="btnTouchThrough" class="mc-btn mc-btn-through" type="button" aria-label="Ara Pas">
+        <span class="mc-icon">⚡</span>
+        <span class="mc-lbl">ARA PAS</span>
+      </button>
+      <button id="btnTouchSprint" class="mc-btn mc-btn-sprint" type="button" aria-label="Depar">
+        <span class="mc-icon">🏃</span>
+        <span class="mc-lbl">DEPAR</span>
+      </button>
+      <button id="btnTouchPass" class="mc-btn mc-btn-pass" type="button" aria-label="Pas">
+        <span class="mc-icon">🎯</span>
+        <span class="mc-lbl">PAS</span>
+      </button>
+      <button id="btnTouchFinesse" class="mc-btn mc-btn-finesse" type="button" aria-label="Plase">
+        <span class="mc-icon">🌀</span>
+        <span class="mc-lbl">PLASE</span>
+      </button>
+      <button id="btnTouchShoot" class="mc-btn mc-btn-shoot" type="button" aria-label="Şut">
+        <span class="mc-icon">⚽</span>
+        <span class="mc-lbl">ŞUT</span>
+      </button>
+    </div>
+  </div>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

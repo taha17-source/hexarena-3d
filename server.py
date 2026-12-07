@@ -1,0 +1,471 @@
+"""HexArena 3D — FastAPI Auth, Career Stats & Live Open-Rooms WebSocket Server."""
+
+from __future__ import annotations
+
+import json
+import mimetypes
+import os
+import random
+import string
+import time
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Set
+
+from fastapi import FastAPI, Header, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+import db_stats
+
+mimetypes.add_type("application/javascript", ".js")
+mimetypes.add_type("application/javascript", ".mjs")
+mimetypes.add_type("text/css", ".css")
+mimetypes.add_type("image/svg+xml", ".svg")
+
+ROOT_DIR = Path(__file__).resolve().parent
+SRC_DIR = ROOT_DIR / "src"
+PORT = int(os.environ.get("PORT", "8080"))
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    db_stats.init_db()
+    yield
+
+
+app = FastAPI(title="HexArena 3D", version="2.0.0", lifespan=lifespan)
+
+NO_STORE = "no-store, no-cache, must-revalidate, max-age=0"
+
+
+def _needs_no_store(path: str) -> bool:
+    return (
+        path in ("/", "/index.html")
+        or path == "/src"
+        or path.startswith("/src/")
+        or path == "/api"
+        or path.startswith("/api/")
+    )
+
+
+@app.middleware("http")
+async def no_store_cache_headers(request: Request, call_next):
+    response = await call_next(request)
+    if _needs_no_store(request.url.path):
+        response.headers["Cache-Control"] = NO_STORE
+        response.headers["Pragma"] = "no-cache"
+        response.headers["Expires"] = "0"
+    return response
+
+
+class AuthPayload(BaseModel):
+    username: str
+    password: str
+
+
+class MatchStatPayload(BaseModel):
+    won: bool = False
+    draw: bool = False
+    goals: int = 0
+    assists: int = 0
+    is_mvp: bool = False
+    mode: str = "3v3"
+
+
+def gen_room_code() -> str:
+    return "".join(random.choices(string.ascii_uppercase + string.digits, k=5))
+
+
+@dataclass
+class RoomPlayer:
+    id: str
+    name: str
+    team: str  # "blue" | "red"
+    slot: int
+    ws: WebSocket
+    is_host: bool = False
+    last_seen: float = field(default_factory=time.time)
+
+    def to_public(self) -> Dict[str, Any]:
+        return {
+            "id": self.id,
+            "name": self.name,
+            "team": self.team,
+            "slot": self.slot,
+            "is_host": self.is_host,
+        }
+
+
+@dataclass
+class Room:
+    code: str
+    name: str
+    host_id: str
+    host_name: str
+    is_public: bool = True
+    fill_bots: bool = True
+    in_match: bool = False
+    difficulty: str = "normal"
+    theme: str = "champions"
+    score_blue: int = 0
+    score_red: int = 0
+    players: Dict[str, RoomPlayer] = field(default_factory=dict)
+    created_at: float = field(default_factory=time.time)
+
+    def pick_team_and_slot(self) -> tuple[str, int]:
+        blue = [p for p in self.players.values() if p.team == "blue"]
+        red = [p for p in self.players.values() if p.team == "red"]
+        team = "blue" if len(blue) <= len(red) else "red"
+        used = {p.slot for p in (blue if team == "blue" else red)}
+        for s in range(3):
+            if s not in used:
+                return team, s
+        other = "red" if team == "blue" else "blue"
+        used_other = {p.slot for p in self.players.values() if p.team == other}
+        for s in range(3):
+            if s not in used_other:
+                return other, s
+        return "spectator", -1
+
+    def to_public(self) -> Dict[str, Any]:
+        return {
+            "code": self.code,
+            "name": self.name,
+            "host_id": self.host_id,
+            "host_name": self.host_name,
+            "is_public": self.is_public,
+            "fill_bots": self.fill_bots,
+            "in_match": self.in_match,
+            "difficulty": self.difficulty,
+            "theme": self.theme,
+            "score_blue": self.score_blue,
+            "score_red": self.score_red,
+            "player_count": len(self.players),
+            "max_players": 6,
+            "players": [p.to_public() for p in self.players.values()],
+        }
+
+
+ROOMS: Dict[str, Room] = {}
+LOBBY_SOCKETS: Dict[str, WebSocket] = {}
+
+
+def list_public_rooms() -> List[Dict[str, Any]]:
+    public = [r.to_public() for r in ROOMS.values() if r.is_public]
+    public.sort(key=lambda r: (r["in_match"], -r["player_count"], -len(r["code"])))
+    return public
+
+
+async def broadcast_room_list() -> None:
+    payload = json.dumps({"type": "room_list", "rooms": list_public_rooms()}, separators=(",", ":"))
+    dead: List[str] = []
+    for pid, ws in list(LOBBY_SOCKETS.items()):
+        try:
+            await ws.send_text(payload)
+        except Exception:
+            dead.append(pid)
+    for pid in dead:
+        LOBBY_SOCKETS.pop(pid, None)
+
+
+async def broadcast_room(room: Room, payload: Dict[str, Any], exclude: Optional[str] = None) -> None:
+    msg = json.dumps(payload, separators=(",", ":"))
+    dead: List[str] = []
+    for pid, p in list(room.players.items()):
+        if pid == exclude:
+            continue
+        try:
+            await p.ws.send_text(msg)
+        except Exception:
+            dead.append(pid)
+    for pid in dead:
+        room.players.pop(pid, None)
+
+
+def _extract_token(authorization: Optional[str]) -> str:
+    if not authorization:
+        return ""
+    auth = authorization.strip()
+    if auth.lower().startswith("bearer "):
+        return auth[7:].strip()
+    return auth
+
+
+@app.get("/health")
+async def health() -> JSONResponse:
+    return JSONResponse({"ok": True, "rooms": len(ROOMS)})
+
+
+@app.get("/api/ping")
+async def api_ping() -> JSONResponse:
+    return JSONResponse({"ok": True, "pong": True, "t": time.time()})
+
+
+@app.get("/")
+async def serve_index() -> FileResponse:
+    return FileResponse(ROOT_DIR / "index.html")
+
+
+@app.get("/favicon.svg")
+async def serve_favicon() -> FileResponse:
+    return FileResponse(ROOT_DIR / "favicon.svg", media_type="image/svg+xml")
+
+
+@app.post("/api/auth/register")
+async def api_register(payload: AuthPayload) -> JSONResponse:
+    res = db_stats.register_user(payload.username, payload.password)
+    if not res.get("ok"):
+        return JSONResponse(res, status_code=400)
+    return JSONResponse(res)
+
+
+@app.post("/api/auth/login")
+async def api_login(payload: AuthPayload) -> JSONResponse:
+    res = db_stats.login_user(payload.username, payload.password)
+    if not res.get("ok"):
+        return JSONResponse(res, status_code=401)
+    return JSONResponse(res)
+
+
+@app.post("/api/auth/smart")
+async def api_smart_auth(payload: AuthPayload) -> JSONResponse:
+    res = db_stats.smart_auth(payload.username, payload.password)
+    if not res.get("ok"):
+        return JSONResponse(res, status_code=400)
+    return JSONResponse(res)
+
+
+@app.get("/api/auth/me")
+async def api_me(authorization: Optional[str] = Header(default=None)) -> JSONResponse:
+    token = _extract_token(authorization)
+    user = db_stats.get_user_by_token(token)
+    if not user:
+        return JSONResponse({"ok": False, "error": "Oturum geçersiz."}, status_code=401)
+    return JSONResponse({"ok": True, "user": user})
+
+
+@app.post("/api/auth/logout")
+async def api_logout(authorization: Optional[str] = Header(default=None)) -> JSONResponse:
+    token = _extract_token(authorization)
+    db_stats.logout_user(token)
+    return JSONResponse({"ok": True})
+
+
+@app.post("/api/stats/match")
+async def api_record_match(
+    payload: MatchStatPayload,
+    authorization: Optional[str] = Header(default=None),
+) -> JSONResponse:
+    token = _extract_token(authorization)
+    user = db_stats.get_user_by_token(token)
+    if not user:
+        return JSONResponse({"ok": False, "error": "Misafir oturum."}, status_code=401)
+    updated = db_stats.record_match_result(
+        user["username"],
+        won=payload.won,
+        draw=payload.draw,
+        goals=payload.goals,
+        assists=payload.assists,
+        is_mvp=payload.is_mvp,
+        mode=payload.mode,
+    )
+    return JSONResponse({"ok": True, "user": updated})
+
+
+@app.get("/api/leaderboard")
+async def api_leaderboard(limit: int = Query(default=15, ge=1, le=50)) -> JSONResponse:
+    return JSONResponse({"ok": True, "players": db_stats.get_leaderboard(limit)})
+
+
+@app.get("/api/rooms")
+async def api_rooms() -> JSONResponse:
+    return JSONResponse({"ok": True, "rooms": list_public_rooms()})
+
+
+@app.get("/api/rooms/{code}")
+async def get_room(code: str) -> JSONResponse:
+    room = ROOMS.get(code.upper())
+    if not room:
+        return JSONResponse({"exists": False}, status_code=404)
+    return JSONResponse({"exists": True, "room": room.to_public()})
+
+
+async def _leave_current_room(pid: str, current_room: Optional[Room]) -> None:
+    if not current_room or pid not in current_room.players:
+        return
+    current_room.players.pop(pid, None)
+    if not current_room.players:
+        ROOMS.pop(current_room.code, None)
+    else:
+        if current_room.host_id == pid:
+            new_host = next(iter(current_room.players.values()))
+            new_host.is_host = True
+            current_room.host_id = new_host.id
+            current_room.host_name = new_host.name
+        await broadcast_room(current_room, {"type": "room_state", "room": current_room.to_public()})
+    await broadcast_room_list()
+
+
+@app.websocket("/ws")
+async def ws_endpoint(ws: WebSocket) -> None:
+    await ws.accept()
+    pid = "".join(random.choices(string.ascii_lowercase + string.digits, k=8))
+    LOBBY_SOCKETS[pid] = ws
+    current_room: Optional[Room] = None
+
+    try:
+        # Send live open rooms immediately on connect
+        await ws.send_text(json.dumps({"type": "room_list", "rooms": list_public_rooms()}, separators=(",", ":")))
+
+        while True:
+            raw = await ws.receive_text()
+            data = json.loads(raw)
+            mtype = data.get("type")
+
+            if mtype == "ping":
+                await ws.send_text(json.dumps({"type": "pong", "t": data.get("t", 0)}))
+                continue
+
+            if mtype == "list_rooms":
+                await ws.send_text(json.dumps({"type": "room_list", "rooms": list_public_rooms()}, separators=(",", ":")))
+                continue
+
+            if mtype == "create_room":
+                if current_room:
+                    await _leave_current_room(pid, current_room)
+                    current_room = None
+                code = gen_room_code()
+                while code in ROOMS:
+                    code = gen_room_code()
+                player_name = str(data.get("name") or "Kaptan")[:18]
+                room_name = str(data.get("roomName") or f"{player_name} Arenası").strip()[:26]
+                is_public = bool(data.get("isPublic", True))
+                fill_bots = bool(data.get("fillBots", True))
+                room = Room(
+                    code=code,
+                    name=room_name or f"Oda {code}",
+                    host_id=pid,
+                    host_name=player_name,
+                    is_public=is_public,
+                    fill_bots=fill_bots,
+                    difficulty=str(data.get("difficulty") or "normal"),
+                    theme=str(data.get("theme") or "champions"),
+                )
+                player = RoomPlayer(id=pid, name=player_name, team="blue", slot=0, ws=ws, is_host=True)
+                room.players[pid] = player
+                ROOMS[code] = room
+                current_room = room
+                await ws.send_text(json.dumps({
+                    "type": "room_joined",
+                    "selfId": pid,
+                    "room": room.to_public(),
+                }))
+                await broadcast_room_list()
+                continue
+
+            if mtype == "join_room":
+                code = str(data.get("code") or "").strip().upper()
+                room = ROOMS.get(code)
+                if not room:
+                    await ws.send_text(json.dumps({"type": "error", "message": "Oda bulunamadı."}))
+                    continue
+                if len(room.players) >= 6:
+                    await ws.send_text(json.dumps({"type": "error", "message": "Oda dolu (3v3)."}))
+                    continue
+                if current_room and current_room.code != code:
+                    await _leave_current_room(pid, current_room)
+                    current_room = None
+                player_name = str(data.get("name") or f"Oyuncu {len(room.players) + 1}")[:18]
+                team, slot = room.pick_team_and_slot()
+                player = RoomPlayer(id=pid, name=player_name, team=team, slot=slot, ws=ws, is_host=False)
+                room.players[pid] = player
+                current_room = room
+                await ws.send_text(json.dumps({
+                    "type": "room_joined",
+                    "selfId": pid,
+                    "room": room.to_public(),
+                }))
+                await broadcast_room(room, {"type": "room_state", "room": room.to_public()}, exclude=pid)
+                if room.in_match:
+                    await ws.send_text(json.dumps({"type": "match_start", "room": room.to_public()}))
+                await broadcast_room_list()
+                continue
+
+            if mtype == "leave_room":
+                await _leave_current_room(pid, current_room)
+                current_room = None
+                continue
+
+            if not current_room:
+                continue
+
+            if mtype == "switch_team":
+                player = current_room.players.get(pid)
+                if not player:
+                    continue
+                target = "red" if player.team == "blue" else "blue"
+                used = {p.slot for p in current_room.players.values() if p.team == target}
+                for s in range(3):
+                    if s not in used:
+                        player.team = target
+                        player.slot = s
+                        break
+                await broadcast_room(current_room, {"type": "room_state", "room": current_room.to_public()})
+                continue
+
+            if mtype == "toggle_bots" and pid == current_room.host_id:
+                current_room.fill_bots = not current_room.fill_bots
+                await broadcast_room(current_room, {"type": "room_state", "room": current_room.to_public()})
+                continue
+
+            if mtype == "start_match" and pid == current_room.host_id:
+                current_room.in_match = True
+                current_room.score_blue = 0
+                current_room.score_red = 0
+                await broadcast_room(current_room, {
+                    "type": "match_start",
+                    "room": current_room.to_public(),
+                })
+                await broadcast_room_list()
+                continue
+
+            if mtype == "score_update" and pid == current_room.host_id:
+                current_room.score_blue = int(data.get("blue") or 0)
+                current_room.score_red = int(data.get("red") or 0)
+                await broadcast_room_list()
+                continue
+
+            if mtype == "input":
+                host = current_room.players.get(current_room.host_id)
+                if host and host.id != pid:
+                    data["from"] = pid
+                    try:
+                        await host.ws.send_text(json.dumps(data, separators=(",", ":")))
+                    except Exception:
+                        pass
+                continue
+
+            if mtype == "snapshot" and pid == current_room.host_id:
+                await broadcast_room(current_room, data, exclude=pid)
+                continue
+
+    except WebSocketDisconnect:
+        pass
+    except Exception:
+        pass
+    finally:
+        LOBBY_SOCKETS.pop(pid, None)
+        await _leave_current_room(pid, current_room)
+
+
+if SRC_DIR.exists():
+    app.mount("/src", StaticFiles(directory=str(SRC_DIR)), name="src")
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    uvicorn.run(app, host="0.0.0.0", port=PORT, log_level="warning")

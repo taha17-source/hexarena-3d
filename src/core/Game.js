@@ -1,0 +1,931 @@
+/**
+ * HexArena 3D — Core Match & Loop Orchestrator
+ * Fixed 120Hz Physics + RenderScale (60+ FPS lock) + TacticalAI + Arena3D + Controls + Sfx + HUD + NetClient
+ * Zero per-frame heap allocations in the render/physics loop.
+ */
+import { PITCH, PHYSICS, MATCH, QUALITY_PRESETS } from './Constants.js';
+import { RenderScale } from './RenderScale.js';
+import { PhysicsWorld } from '../physics/PhysicsWorld.js';
+import { TacticalAI } from '../ai/TacticalAI.js';
+import { Arena3D } from '../world/Arena3D.js';
+import { Controls } from '../systems/Controls.js';
+import { Sfx, unlockAudio } from '../systems/Sfx.js';
+import { TURKISH_CALLOUTS } from '../world/ArenaPresets.js';
+
+function pickCallout(list) {
+  if (!list || !list.length) return '';
+  return list[(Math.random() * list.length) | 0];
+}
+
+export class Game {
+  constructor({
+    canvas,
+    hud = null,
+    controls = null,
+    netClient = null,
+    initialSettings = null,
+    onMatchComplete = null,
+  } = {}) {
+    this.canvas = canvas || document.getElementById('game');
+    this.hud = hud;
+    this.netClient = netClient;
+    this.onMatchComplete = onMatchComplete;
+
+    const settings = initialSettings || (hud ? hud.getSettings() : {}) || {};
+    this.difficulty = settings.difficulty || 'normal';
+    this.quality = settings.quality || 'auto';
+    this.theme = settings.theme || 'champions';
+    this.touchMode = settings.touchMode || 'auto';
+    this.cameraMode = settings.cameraMode || 'broadcast';
+    this.playerName = settings.playerName || 'Kaptan';
+
+    // Core subsystems
+    this.arena = new Arena3D(this.canvas, {
+      quality: this.quality,
+      theme: this.theme,
+      cameraMode: this.cameraMode,
+    });
+
+    const qPreset = QUALITY_PRESETS[this.quality] || QUALITY_PRESETS.auto;
+    this.renderScale = new RenderScale(this.arena.renderer, {
+      min: qPreset.minScale,
+      max: qPreset.maxScale,
+      start: qPreset.startScale,
+      autoLock60: this.quality === 'auto',
+      onDowngradeTier: () => {
+        if (this.quality === 'auto') {
+          this.arena.applyQuality('low');
+          this.hud?.showToast?.('⚡ 60+ FPS Kilidi: Kalite otomatik dengelendi', 'info', 2600);
+        }
+      },
+    });
+
+    this.physics = new PhysicsWorld();
+    this.ai = new TacticalAI(this.difficulty);
+
+    this.controls = controls || new Controls({
+      canvas: this.canvas,
+      touchMode: this.touchMode,
+      onCameraToggle: () => this.cycleCameraMode(),
+      onSettingsToggle: () => this.toggleSettings(),
+    });
+    this.controls.setAimProjector((ndcX, ndcY) => {
+      const hp = this.physics.players[this.humanIndex];
+      return this.arena.projectAimFromNdc(ndcX, ndcY, hp.x, hp.z);
+    });
+
+    // Match lifecycle state
+    this.phase = 'lobby'; // 'lobby' | 'countdown' | 'playing' | 'goal' | 'golden_goal' | 'postmatch'
+    this.freePlay = false;
+    this.isOnline = false;
+    this.isHost = true;
+    this.humanIndex = 0;
+    this.paused = false;
+
+    this.clockRemaining = MATCH.DURATION_SEC;
+    this.countdownTimer = 0;
+    this.countdownStep = -1;
+    this.goBannerTimer = 0;
+    this.goalTimer = 0;
+    this.lastScoringTeam = null;
+    this._wasGoldenGoalFinish = false;
+
+    // Loop & timing state
+    this._running = false;
+    this._rafId = 0;
+    this._lastTime = 0;
+    this._accumulator = 0;
+    this._netSendTimer = 0;
+    this._hudSyncTimer = 0;
+
+    // Pre-allocated scratch objects (ZERO per-frame GC allocations)
+    this._perfObj = { fps: 60, frameMs: 16.6, pingMs: null, renderScale: this.renderScale.current };
+    this._metersObj = { stamina: 100, kickCharge: 0 };
+    this._clockOpts = { goldenGoal: false, phaseLabel: '3v3 MAÇ' };
+    this._goalBannerObj = { team: 'blue', scorerName: '', assistName: '', shotSpeedKmh: 0, isGoldenGoal: false };
+    this._snapshotOut = { type: 'snapshot' };
+    this._remoteInputs = new Array(6);
+    for (let i = 0; i < 6; i++) {
+      this._remoteInputs[i] = {
+        moveX: 0,
+        moveZ: 0,
+        aimX: i < 3 ? 1 : -1,
+        aimZ: 0,
+        hasAim: true,
+        shootHeld: false,
+        shootJustPressed: false,
+        shootJustReleased: false,
+        passPressed: false,
+        pressHeld: false,
+        throughPressed: false,
+        loftPressed: false,
+        chipPressed: false,
+        finesseHeld: false,
+        finesseJustPressed: false,
+        finesseJustReleased: false,
+        sprintHeld: false,
+      };
+    }
+    this._tickInput = {
+      moveX: 0,
+      moveZ: 0,
+      aimX: 1,
+      aimZ: 0,
+      hasAim: true,
+      shootHeld: false,
+      shootJustPressed: false,
+      shootJustReleased: false,
+      passPressed: false,
+      pressHeld: false,
+      throughPressed: false,
+      loftPressed: false,
+      chipPressed: false,
+      finesseHeld: false,
+      finesseJustPressed: false,
+      finesseJustReleased: false,
+      sprintHeld: false,
+    };
+    this._netInputOut = {
+      moveX: 0,
+      moveZ: 0,
+      aimX: 1,
+      aimZ: 0,
+      hasAim: true,
+      shootHeld: false,
+      shootJustPressed: false,
+      shootJustReleased: false,
+      passPressed: false,
+      pressHeld: false,
+      throughPressed: false,
+      loftPressed: false,
+      chipPressed: false,
+      finesseHeld: false,
+      finesseJustPressed: false,
+      finesseJustReleased: false,
+      sprintHeld: false,
+    };
+
+    // Wire physics event callbacks -> SFX, Arena VFX & HUD callouts
+    this._bindPhysicsCallbacks();
+
+    // Initialize lobby attract mode
+    this.physics.setHumanPlayerName(this.playerName);
+    this.physics.resetMatch(false);
+    this.physics.players[0].isHuman = false;
+    this.physics.players[0].isBot = true;
+    this.arena.syncPlayerLabels(this.physics.players);
+
+    this._onResize = () => {
+      this.arena.resize(window.innerWidth, window.innerHeight);
+    };
+    window.addEventListener('resize', this._onResize);
+
+    // Expose automated verification debug handle
+    window.__HEX_DEBUG__ = {
+      game: this,
+      physics: this.physics,
+      arena: this.arena,
+      scale: this.renderScale,
+      controls: this.controls,
+    };
+
+    this.start();
+  }
+
+  _bindPhysicsCallbacks() {
+    this.physics.setCallbacks({
+      onKick: (ev) => {
+        this.arena.triggerKick(ev.x, ev.z, ev.power, ev.team, ev.isLoft);
+        if (this.phase === 'lobby') return;
+        if (!ev.isPass && ev.power > 0.65) {
+          Sfx.boom();
+        } else {
+          Sfx.kick(0.35 + ev.power * 0.6);
+        }
+      },
+      onTackle: (ev) => {
+        this.arena.triggerKick(ev.x, ev.z, ev.power * 0.7, ev.team, false);
+        if (this.phase === 'lobby') return;
+        Sfx.kick(0.65);
+      },
+      onPostHit: (ev) => {
+        this.arena.triggerPostHit(ev.x, ev.z, ev.power);
+        if (this.phase === 'lobby') return;
+        Sfx.clang();
+        if (ev.power > 0.45) Sfx.crowd('near-miss');
+      },
+      onWallHit: (ev) => {
+        this.arena.triggerWallPulse(ev.power * 0.45);
+        if (this.phase === 'lobby') return;
+        Sfx.bounce(ev.power);
+      },
+      onSave: (ev) => {
+        if (this.phase === 'lobby') return;
+        Sfx.crowd('near-miss');
+        const saver = ev.playerIndex >= 0 ? this.physics.players[ev.playerIndex] : null;
+        if (saver) {
+          this.hud?.showToast?.(`🧤 ${pickCallout(TURKISH_CALLOUTS.save)} (${saver.name})`, 'success', 2000);
+        }
+      },
+      onPassCall: (ev) => {
+        if (this.phase === 'lobby') return;
+        Sfx.chime();
+        const caller = ev.playerIndex >= 0 ? this.physics.players[ev.playerIndex] : null;
+        if (caller && caller.isHuman) {
+          this.hud?.showToast?.('🎯 BANA PAS AT!', 'info', 1400);
+        }
+      },
+      onGoal: (ev) => {
+        this._handleGoalScored(ev);
+      },
+    });
+  }
+
+  start() {
+    if (this._running) return;
+    this._running = true;
+    this._lastTime = performance.now();
+    const loop = (now) => {
+      if (!this._running) return;
+      this._rafId = requestAnimationFrame(loop);
+      this._frame(now);
+    };
+    this._rafId = requestAnimationFrame(loop);
+  }
+
+  stop() {
+    this._running = false;
+    if (this._rafId) {
+      cancelAnimationFrame(this._rafId);
+      this._rafId = 0;
+    }
+  }
+
+  startQuickMatch(opts = {}) {
+    unlockAudio();
+    this._applySettings(opts);
+    this.isOnline = false;
+    this.isHost = true;
+    this.freePlay = false;
+    this.humanIndex = 0;
+
+    this._configureMatchSlots(null);
+    this.physics.resetMatch(false);
+    this.ai.reset();
+    this.arena.syncPlayerLabels(this.physics.players);
+
+    this.clockRemaining = MATCH.DURATION_SEC;
+    this.lastScoringTeam = null;
+    this.paused = false;
+
+    this.hud?.hidePostMatch?.();
+    this.hud?.hideGoalBanner?.();
+    this.hud?.setRoomCode?.('');
+    this.hud?.showLobby?.(false);
+    this.hud?.showHud?.(true);
+    this.hud?.setScore?.(0, 0);
+    this._syncClockHud(true);
+
+    this._beginCountdown();
+  }
+
+  startFreePlay(opts = {}) {
+    unlockAudio();
+    this._applySettings(opts);
+    this.isOnline = false;
+    this.isHost = true;
+    this.freePlay = true;
+    this.humanIndex = 0;
+
+    this._configureMatchSlots(null);
+    this.physics.resetMatch(true);
+    this.ai.reset();
+    this.arena.syncPlayerLabels(this.physics.players);
+
+    this.clockRemaining = 0;
+    this.phase = 'playing';
+    this.paused = false;
+    this.controls.setEnabled(true);
+
+    this.hud?.hidePostMatch?.();
+    this.hud?.hideGoalBanner?.();
+    this.hud?.hideCountdown?.();
+    this.hud?.setRoomCode?.('');
+    this.hud?.showLobby?.(false);
+    this.hud?.showHud?.(true);
+    this.hud?.setScore?.(0, 0);
+    this.hud?.setClock?.(0, { goldenGoal: false, phaseLabel: 'SERBEST ANTRENMAN' });
+    this.hud?.showToast?.('⚽ Serbest Antrenman: Falso (Q) & Şut çalış!', 'info', 2600);
+  }
+
+  startOnlineMatch(room, selfId, opts = {}) {
+    unlockAudio();
+    this._applySettings(opts);
+    this.isOnline = true;
+    this.isHost = Boolean(room && room.host_id === selfId);
+    this.freePlay = false;
+
+    this._configureMatchSlots(room, selfId);
+    this.physics.resetMatch(false);
+    this.ai.reset();
+    this.arena.syncPlayerLabels(this.physics.players);
+
+    this.clockRemaining = MATCH.DURATION_SEC;
+    this.lastScoringTeam = null;
+    this.paused = false;
+
+    this.hud?.hidePostMatch?.();
+    this.hud?.hideGoalBanner?.();
+    this.hud?.setRoomCode?.(room?.code || '');
+    this.hud?.showLobby?.(false);
+    this.hud?.showHud?.(true);
+    this.hud?.setScore?.(0, 0);
+    this._syncClockHud(true);
+
+    this._beginCountdown();
+  }
+
+  rematch() {
+    if (this.freePlay) {
+      this.startFreePlay();
+      return;
+    }
+    this.physics.resetMatch(false);
+    this.ai.reset();
+    this.arena.syncPlayerLabels(this.physics.players);
+    this.clockRemaining = MATCH.DURATION_SEC;
+    this.lastScoringTeam = null;
+    this.paused = false;
+
+    this.hud?.hidePostMatch?.();
+    this.hud?.hideGoalBanner?.();
+    this.hud?.setScore?.(0, 0);
+    this._syncClockHud(true);
+    this._beginCountdown();
+  }
+
+  leaveMatch() {
+    this.isOnline = false;
+    this.isHost = true;
+    this.freePlay = false;
+    this.phase = 'lobby';
+    this.paused = false;
+    this.controls.setEnabled(false);
+
+    // Return pitch to 3v3 AI attract mode behind lobby
+    this.humanIndex = 0;
+    this.physics.resetMatch(false);
+    for (let i = 0; i < 6; i++) {
+      this.physics.players[i].isHuman = false;
+      this.physics.players[i].isBot = true;
+      this.physics.players[i].active = true;
+    }
+    this.arena.syncPlayerLabels(this.physics.players);
+
+    this.hud?.hideCountdown?.();
+    this.hud?.hideGoalBanner?.();
+    this.hud?.hidePostMatch?.();
+    this.hud?.showHud?.(false);
+    this.hud?.showLobby?.(true);
+  }
+
+  _configureMatchSlots(room, selfId = null) {
+    const defaultBlue = [this.playerName, 'Kuzey', 'Atlas'];
+    const defaultRed = ['Vortex', 'Pars', 'Titan'];
+    for (let i = 0; i < 6; i++) {
+      const p = this.physics.players[i];
+      p.isHuman = false;
+      p.isBot = true;
+      p.netId = null;
+      p.active = true;
+      p.name = i < 3 ? defaultBlue[i] : defaultRed[i - 3];
+    }
+
+    if (!room || !Array.isArray(room.players)) {
+      this.humanIndex = 0;
+      this.physics.players[0].isHuman = true;
+      this.physics.players[0].isBot = false;
+      this.physics.players[0].name = this.playerName;
+      return;
+    }
+
+    for (let i = 0; i < room.players.length; i++) {
+      const rp = room.players[i];
+      if (rp.slot < 0 || rp.slot > 2) continue;
+      const idx = (rp.team === MATCH.TEAM_RED ? 3 : 0) + rp.slot;
+      const p = this.physics.players[idx];
+      p.netId = rp.id;
+      p.name = rp.name || p.name;
+      p.isBot = false;
+      if (rp.id === selfId) {
+        p.isHuman = true;
+        this.humanIndex = idx;
+      }
+    }
+  }
+
+  _applySettings(opts = {}) {
+    if (opts.playerName) this.setPlayerName(opts.playerName);
+    if (opts.difficulty) this.setDifficulty(opts.difficulty);
+    if (opts.quality) this.setQuality(opts.quality);
+    if (opts.theme) this.setTheme(opts.theme);
+    if (opts.touchMode) this.setTouchMode(opts.touchMode);
+    if (opts.cameraMode) this.setCameraMode(opts.cameraMode);
+  }
+
+  setPlayerName(name) {
+    this.playerName = typeof name === 'string' && name.trim() ? name.trim().slice(0, 16) : 'Kaptan';
+    if (this.phase !== 'lobby') {
+      this.physics.players[this.humanIndex].name = this.playerName;
+      this.arena.syncPlayerLabels(this.physics.players);
+    }
+  }
+
+  setDifficulty(level) {
+    this.difficulty = level || 'normal';
+    this.ai.setDifficulty(this.difficulty);
+  }
+
+  setTheme(theme) {
+    this.theme = theme || 'neon';
+    this.arena.applyTheme(this.theme);
+  }
+
+  setQuality(presetKey) {
+    this.quality = presetKey || 'auto';
+    const preset = QUALITY_PRESETS[this.quality] || QUALITY_PRESETS.auto;
+    this.arena.applyQuality(this.quality);
+    this.renderScale.configure({
+      min: preset.minScale,
+      max: preset.maxScale,
+      start: preset.startScale,
+      autoLock60: this.quality === 'auto',
+    });
+  }
+
+  setTouchMode(mode) {
+    this.touchMode = mode || 'auto';
+    this.controls.setTouchMode(this.touchMode);
+  }
+
+  setCameraMode(mode) {
+    this.cameraMode = this.arena.setCameraMode(mode);
+    return this.cameraMode;
+  }
+
+  cycleCameraMode() {
+    if (this.hud && typeof this.hud.cycleCameraMode === 'function') {
+      this.cameraMode = this.arena.setCameraMode(this.hud.cycleCameraMode());
+    } else {
+      this.cameraMode = this.arena.cycleCameraMode();
+    }
+    return this.cameraMode;
+  }
+
+  toggleSettings() {
+    if (!this.hud || typeof this.hud.toggleSettings !== 'function') return;
+    const isOpen = this.hud.toggleSettings();
+    this.onSettingsOverlayChanged(isOpen);
+  }
+
+  onSettingsOverlayChanged(isOpen) {
+    if (!this.isOnline && this.phase !== 'lobby' && this.phase !== 'postmatch') {
+      this.paused = Boolean(isOpen);
+      this.controls.setEnabled(!isOpen && (this.phase === 'playing' || this.phase === 'golden_goal'));
+    } else if (this.phase === 'playing' || this.phase === 'golden_goal') {
+      this.controls.setEnabled(!isOpen);
+    }
+  }
+
+  setPaused(paused) {
+    this.paused = Boolean(paused);
+    if (this.phase === 'playing' || this.phase === 'golden_goal') {
+      this.controls.setEnabled(!this.paused);
+    }
+  }
+
+  applyRemoteInput(fromId, input) {
+    if (!input) return;
+    for (let i = 0; i < 6; i++) {
+      const p = this.physics.players[i];
+      if (p.netId === fromId) {
+        const dst = this._remoteInputs[i];
+        dst.moveX = input.moveX || 0;
+        dst.moveZ = input.moveZ || 0;
+        dst.aimX = input.aimX ?? 1;
+        dst.aimZ = input.aimZ ?? 0;
+        dst.hasAim = Boolean(input.hasAim);
+        dst.shootHeld = Boolean(input.shootHeld);
+        dst.shootJustPressed = Boolean(input.shootJustPressed);
+        dst.shootJustReleased = Boolean(input.shootJustReleased);
+        dst.passPressed = Boolean(input.passPressed);
+        dst.pressHeld = Boolean(input.pressHeld);
+        dst.throughPressed = Boolean(input.throughPressed);
+        dst.loftPressed = Boolean(input.loftPressed);
+        dst.sprintHeld = Boolean(input.sprintHeld);
+        break;
+      }
+    }
+  }
+
+  applyNetSnapshot(msg) {
+    if (!msg || this.isHost) return;
+    this.physics.applySnapshot(msg);
+    if (typeof msg.clk === 'number') this.clockRemaining = msg.clk;
+    if (msg.ph && msg.ph !== this.phase) {
+      this.phase = msg.ph;
+      this.controls.setEnabled(this.phase === 'playing' || this.phase === 'golden_goal');
+    }
+    this.hud?.setScore?.(this.physics.scoreBlue, this.physics.scoreRed);
+    this._syncClockHud(false);
+  }
+
+  _beginCountdown() {
+    this.phase = 'countdown';
+    this.countdownTimer = MATCH.COUNTDOWN_SEC;
+    this.countdownStep = -1;
+    this.goBannerTimer = 0;
+    this.controls.setEnabled(false);
+    this.controls.reset();
+  }
+
+  _handleGoalScored(ev) {
+    this.arena.triggerGoal(ev.team, ev.x, ev.y, ev.z);
+    if (this.phase === 'lobby') {
+      // Quick kickoff reset during lobby demo
+      this.physics.resetKickoff(ev.team === MATCH.TEAM_BLUE ? MATCH.TEAM_RED : MATCH.TEAM_BLUE);
+      return;
+    }
+
+    Sfx.swish();
+    Sfx.whistle('goal');
+    Sfx.crowd('goal');
+
+    if (this.freePlay) {
+      this.hud?.showToast?.(`⚽ GOL! ${ev.speedKmh} km/sa`, 'success', 1800);
+      this.phase = 'goal';
+      this.goalTimer = 1.3;
+      this.lastScoringTeam = ev.team;
+      return;
+    }
+
+    const wasGoldenGoal = this.phase === 'golden_goal';
+    this.lastScoringTeam = ev.team;
+    this.hud?.setScore?.(this.physics.scoreBlue, this.physics.scoreRed);
+    if (this.isOnline && this.isHost) {
+      this.netClient?.sendScoreUpdate?.(this.physics.scoreBlue, this.physics.scoreRed);
+    }
+
+    const scorer = ev.playerIndex >= 0 ? this.physics.players[ev.playerIndex] : null;
+    const assist = ev.targetIndex >= 0 ? this.physics.players[ev.targetIndex] : null;
+
+    this._goalBannerObj.team = ev.team;
+    this._goalBannerObj.scorerName = scorer ? scorer.name : '';
+    this._goalBannerObj.assistName = assist ? assist.name : '';
+    this._goalBannerObj.shotSpeedKmh = ev.speedKmh || 0;
+    this._goalBannerObj.isGoldenGoal = wasGoldenGoal;
+    this.hud?.showGoalBanner?.(this._goalBannerObj);
+
+    if (scorer && scorer.stats.goals === 3) {
+      this.hud?.showToast?.(`🔥 ${pickCallout(TURKISH_CALLOUTS.hattrick)} (${scorer.name})`, 'success', 2400);
+    }
+
+    this.phase = 'goal';
+    this.goalTimer = MATCH.GOAL_CELEBRATION_SEC;
+    this._wasGoldenGoalFinish = wasGoldenGoal;
+  }
+
+  _finishMatch() {
+    this.phase = 'postmatch';
+    this.controls.setEnabled(false);
+    this.controls.reset();
+    Sfx.whistle('fulltime');
+
+    const sb = this.physics.scoreBlue;
+    const sr = this.physics.scoreRed;
+    const winner = sb > sr ? 'blue' : sr > sb ? 'red' : 'draw';
+
+    // Pick MVP by weighted impact score
+    let bestPlayer = this.physics.players[0];
+    let bestScore = -1;
+    for (let i = 0; i < 6; i++) {
+      const p = this.physics.players[i];
+      if (!p.active) continue;
+      const st = p.stats;
+      const teamBonus = (p.team === winner ? 2 : 0);
+      const val = st.goals * 4 + st.assists * 2.5 + st.saves * 2.5 + st.shots * 0.6 + st.passes * 0.25 + teamBonus;
+      if (val > bestScore) {
+        bestScore = val;
+        bestPlayer = p;
+      }
+    }
+
+    const human = this.physics.players[this.humanIndex];
+    const summary = this.physics.getMatchStatsSummary();
+
+    let teamGoals = 0;
+    let teamAssists = 0;
+    for (let i = 0; i < 6; i++) {
+      const p = this.physics.players[i];
+      if (p.active && p.team === human.team) {
+        teamGoals += p.stats.goals;
+        teamAssists += p.stats.assists;
+      }
+    }
+
+    this.hud?.showPostMatch?.({
+      winner,
+      blueScore: sb,
+      redScore: sr,
+      mvp: {
+        name: bestPlayer.name,
+        goals: bestPlayer.stats.goals,
+        assists: bestPlayer.stats.assists,
+        shots: bestPlayer.stats.shots,
+      },
+      stats: {
+        goals: human.stats.goals,
+        assists: human.stats.assists,
+        shots: human.stats.shots,
+        saves: human.stats.saves,
+        passes: human.stats.passes,
+        possessionBlue: summary.possessionBlue,
+        possessionRed: summary.possessionRed,
+      },
+    });
+
+    if (!this.freePlay) {
+      this.onMatchComplete?.({
+        won: winner === human.team,
+        draw: winner === 'draw',
+        goals: teamGoals,
+        assists: teamAssists,
+        is_mvp: bestPlayer.team === human.team,
+        mode: '3v3',
+      });
+    }
+  }
+
+  _syncClockHud(force = false) {
+    if (!this.hud || !this.hud.setClock || this.freePlay) return;
+    const isGolden = this.phase === 'golden_goal' || (this.phase === 'goal' && this._wasGoldenGoalFinish);
+    this._clockOpts.goldenGoal = isGolden;
+    this._clockOpts.phaseLabel = isGolden ? '⚡ ALTIN GOL' : '3v3 MAÇ';
+    if (force || this.phase === 'playing' || this.phase === 'golden_goal' || this.phase === 'countdown') {
+      this.hud.setClock(this.clockRemaining, this._clockOpts);
+    }
+  }
+
+  _frame(now) {
+    const rawDt = (now - this._lastTime) * 0.001;
+    this._lastTime = now;
+    const dt = Math.min(Math.max(rawDt, 0.0001), PHYSICS.MAX_FRAME_DT);
+
+    // Update controls once per render frame
+    this.controls.update(dt);
+
+    // Update lifecycle timers
+    if (!this.paused) {
+      this._updatePhaseTimers(dt);
+    }
+
+    // Physics fixed-step accumulator (120Hz)
+    if (!this.paused && (this.isHost || !this.isOnline)) {
+      const canStepPhysics =
+        this.phase === 'lobby' ||
+        this.phase === 'playing' ||
+        this.phase === 'golden_goal' ||
+        this.phase === 'goal';
+
+      if (canStepPhysics) {
+        this._accumulator = Math.min(this._accumulator + dt, PHYSICS.FIXED_DT * 4);
+        let firstTick = true;
+
+        while (this._accumulator >= PHYSICS.FIXED_DT) {
+          this._accumulator -= PHYSICS.FIXED_DT;
+
+          if (this.phase !== 'lobby') {
+            this._applyTickInputs(firstTick);
+          }
+          firstTick = false;
+
+          if (this.phase !== 'goal') {
+            this.ai.update(this.physics, PHYSICS.FIXED_DT);
+          } else {
+            // Let players coast softly during goal celebration
+            for (let i = 0; i < 6; i++) {
+              const inp = this.physics.inputs[i];
+              inp.moveX = 0;
+              inp.moveZ = 0;
+              inp.shootHeld = false;
+              inp.pressHeld = false;
+              inp.sprintHeld = false;
+            }
+          }
+
+          this.physics.step(PHYSICS.FIXED_DT, this.phase !== 'goal');
+        }
+      }
+    }
+
+    // Online networking sync
+    if (this.isOnline && this.netClient && this.netClient.connected) {
+      this._netSendTimer += dt;
+      if (this._netSendTimer >= 1 / 30) {
+        this._netSendTimer = 0;
+        if (this.isHost) {
+          this.physics.writeSnapshot(this._snapshotOut);
+          this._snapshotOut.clk = Number(this.clockRemaining.toFixed(2));
+          this._snapshotOut.ph = this.phase;
+          this.netClient.sendSnapshot(this._snapshotOut);
+        } else {
+          const st = this.controls.getState();
+          this._netInputOut.moveX = st.moveX;
+          this._netInputOut.moveZ = st.moveZ;
+          this._netInputOut.aimX = st.aimX;
+          this._netInputOut.aimZ = st.aimZ;
+          this._netInputOut.hasAim = st.hasAim;
+          this._netInputOut.shootHeld = st.shootHeld;
+          this._netInputOut.shootJustPressed = st.shootJustPressed;
+          this._netInputOut.shootJustReleased = st.shootJustReleased;
+          this._netInputOut.passPressed = st.passPressed;
+          this._netInputOut.pressHeld = st.pressHeld;
+          this._netInputOut.throughPressed = st.throughPressed;
+          this._netInputOut.loftPressed = st.loftPressed;
+          this._netInputOut.chipPressed = st.chipPressed;
+          this._netInputOut.finesseHeld = st.finesseHeld;
+          this._netInputOut.finesseJustPressed = st.finesseJustPressed;
+          this._netInputOut.finesseJustReleased = st.finesseJustReleased;
+          this._netInputOut.sprintHeld = st.sprintHeld;
+          this.netClient.sendInput(this._netInputOut);
+        }
+      }
+    }
+
+    // Clear one-frame edge triggers AFTER physics and net input copied them
+    this.controls.consumeFrameEvents();
+
+    // Update 3D Scene & Render with GPU timing governor
+    const alpha = this.paused ? 1 : this._accumulator / PHYSICS.FIXED_DT;
+    this.arena.update(this.physics, alpha, dt, this.phase === 'lobby');
+
+    this.renderScale.begin();
+    this.arena.render();
+    this.renderScale.end(dt);
+
+    // Throttled HUD & Telemetry updates
+    this._syncHud(dt);
+  }
+
+  _applyTickInputs(isFirstTick) {
+    const src = this.controls.getState();
+    const ti = this._tickInput;
+    ti.moveX = src.moveX;
+    ti.moveZ = src.moveZ;
+    ti.aimX = src.aimX;
+    ti.aimZ = src.aimZ;
+    ti.hasAim = src.hasAim;
+    ti.shootHeld = src.shootHeld;
+    ti.pressHeld = src.pressHeld;
+    ti.sprintHeld = src.sprintHeld;
+    ti.shootJustPressed = isFirstTick ? src.shootJustPressed : false;
+    ti.shootJustReleased = isFirstTick ? src.shootJustReleased : false;
+    ti.passPressed = isFirstTick ? src.passPressed : false;
+    ti.throughPressed = isFirstTick ? src.throughPressed : false;
+    ti.loftPressed = isFirstTick ? src.loftPressed : false;
+    ti.chipPressed = isFirstTick ? src.chipPressed : false;
+    ti.finesseHeld = src.finesseHeld;
+    ti.finesseJustPressed = isFirstTick ? src.finesseJustPressed : false;
+    ti.finesseJustReleased = isFirstTick ? src.finesseJustReleased : false;
+
+    const hp = this.physics.players[this.humanIndex];
+    if (hp && hp.isHuman && this.phase !== 'goal') {
+      this.physics.setPlayerInput(this.humanIndex, ti);
+      const b = this.physics.ball;
+      const teamAttacking =
+        hp.hasBall ||
+        (b.carrierIndex >= 0 && this.physics.players[b.carrierIndex]?.team === hp.team) ||
+        (b.carrierIndex === -1 && b.lastPassTeam === hp.team);
+      this.controls.setPossessionMode(teamAttacking ? 'attack' : 'defense');
+    }
+
+    // Apply any remote online human inputs
+    if (this.isOnline && this.isHost) {
+      for (let i = 0; i < 6; i++) {
+        if (i === this.humanIndex) continue;
+        const p = this.physics.players[i];
+        if (!p.isBot && p.netId) {
+          const ri = this._remoteInputs[i];
+          this.physics.setPlayerInput(i, ri);
+          ri.shootJustPressed = false;
+          ri.shootJustReleased = false;
+          ri.passPressed = false;
+          ri.throughPressed = false;
+          ri.loftPressed = false;
+        }
+      }
+    }
+  }
+
+  _updatePhaseTimers(dt) {
+    if (this.phase === 'countdown') {
+      this.countdownTimer -= dt;
+      const beat = Math.ceil((this.countdownTimer / MATCH.COUNTDOWN_SEC) * 3);
+      if (beat >= 1 && beat <= 3 && beat !== this.countdownStep) {
+        this.countdownStep = beat;
+        this.hud?.showCountdown?.(String(beat));
+        Sfx.countdown(false);
+      }
+      if (this.countdownTimer <= 0) {
+        this.phase = 'playing';
+        this.goBannerTimer = 0.65;
+        this.controls.setEnabled(true);
+        this.hud?.showCountdown?.('BAŞLA!');
+        Sfx.countdown(true);
+        Sfx.whistle('kickoff');
+      }
+      return;
+    }
+
+    if (this.goBannerTimer > 0) {
+      this.goBannerTimer -= dt;
+      if (this.goBannerTimer <= 0) {
+        this.goBannerTimer = 0;
+        this.hud?.hideCountdown?.();
+      }
+    }
+
+    if (this.phase === 'goal') {
+      this.goalTimer -= dt;
+      if (this.goalTimer <= 0) {
+        this.hud?.hideGoalBanner?.();
+        if (this._wasGoldenGoalFinish) {
+          this._wasGoldenGoalFinish = false;
+          this._finishMatch();
+          return;
+        }
+        const kickOffTeam = this.lastScoringTeam === MATCH.TEAM_BLUE ? MATCH.TEAM_RED : MATCH.TEAM_BLUE;
+        this.physics.resetKickoff(kickOffTeam);
+        if (!this.isOnline && !this.freePlay) {
+          this.humanIndex = 0;
+          for (let i = 0; i < 6; i++) {
+            this.physics.players[i].isHuman = i === 0;
+            this.physics.players[i].isBot = i !== 0;
+          }
+          this.arena.syncPlayerLabels(this.physics.players);
+        }
+        this.ai.reset();
+        this.phase = 'playing';
+        if (!this.freePlay) {
+          this._beginCountdown();
+        }
+      }
+      return;
+    }
+
+    if (this.phase === 'playing' && !this.freePlay) {
+      this.clockRemaining = Math.max(0, this.clockRemaining - dt);
+      if (this.clockRemaining <= 0) {
+        if (this.physics.scoreBlue === this.physics.scoreRed) {
+          this.phase = 'golden_goal';
+          this.hud?.showToast?.('⚡ ALTIN GOL! İlk gol atan kazanır!', 'gold', 3200);
+          Sfx.whistle('kickoff');
+          this._syncClockHud(true);
+        } else {
+          this._finishMatch();
+        }
+      }
+    }
+  }
+
+  _syncHud(dt) {
+    if (!this.hud) return;
+
+    // Meters (dirty-checked inside HUD)
+    if (this.phase !== 'lobby') {
+      const hp = this.physics.players[this.humanIndex];
+      this._metersObj.stamina = hp ? hp.stamina : 100;
+      this._metersObj.kickCharge = hp ? hp.kickCharge : 0;
+      this.hud.updateMeters?.(this._metersObj);
+    }
+
+    this._hudSyncTimer += dt;
+    if (this._hudSyncTimer >= 0.12) {
+      this._hudSyncTimer = 0;
+      this._perfObj.fps = this.renderScale.fps;
+      this._perfObj.frameMs = this.renderScale.avgMs;
+      this._perfObj.pingMs = this.netClient && this.netClient.connected ? this.netClient.pingMs : null;
+      this._perfObj.renderScale = this.renderScale.current;
+      this.hud.updatePerf?.(this._perfObj);
+
+      this._syncClockHud(false);
+    }
+  }
+
+  destroy() {
+    this.stop();
+    window.removeEventListener('resize', this._onResize);
+    this.controls.destroy();
+    this.arena.destroy();
+  }
+}
