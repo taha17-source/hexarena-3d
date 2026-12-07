@@ -118,6 +118,9 @@ export class HUD {
       drillPanel: $('drillPanel'),
       drillSteps: $('drillSteps'),
       desktopBlock: $('desktopBlock'),
+      fkPowerWrap: $('fkPowerWrap'),
+      fkPowerFill: $('fkPowerFill'),
+      fkPowerPct: $('fkPowerPct'),
 
       toastArea: $('toastArea'),
       countdownOverlay: $('countdownOverlay'),
@@ -547,6 +550,33 @@ export class HUD {
       this.showHowTo(false);
       this.handlers.onHowToPractice?.();
     });
+
+    // Frikik güç çubuğu: dikey sürükle, güç ayarlansın
+    const fkWrap = e.fkPowerWrap;
+    if (fkWrap) {
+      let fkDragId = null;
+      const fkFromEvent = (ev) => {
+        const track = fkWrap.querySelector('.fk-power-track');
+        if (!track) return;
+        const r = track.getBoundingClientRect();
+        if (r.height <= 0) return;
+        const v = Math.max(0.05, Math.min(1, 1 - (ev.clientY - r.top) / r.height));
+        this.setFkPower(v);
+        this.handlers.onFkPower?.(v);
+      };
+      fkWrap.addEventListener('pointerdown', (ev) => {
+        if (fkWrap.classList.contains('hidden')) return;
+        fkDragId = ev.pointerId;
+        try { fkWrap.setPointerCapture(ev.pointerId); } catch { /* yoksay */ }
+        fkFromEvent(ev);
+      });
+      fkWrap.addEventListener('pointermove', (ev) => {
+        if (ev.pointerId === fkDragId) fkFromEvent(ev);
+      });
+      const fkEnd = (ev) => { if (ev.pointerId === fkDragId) fkDragId = null; };
+      fkWrap.addEventListener('pointerup', fkEnd);
+      fkWrap.addEventListener('pointercancel', fkEnd);
+    }
   }
 
   _initFullscreen() {
@@ -678,6 +708,17 @@ export class HUD {
     if (this._el.drillPanel.classList.contains('hidden')) {
       this._el.drillPanel.classList.remove('hidden');
     }
+  }
+
+  showFkAim(on) {
+    this._el.fkPowerWrap?.classList.toggle('hidden', !on);
+  }
+
+  setFkPower(power) {
+    const v = Math.max(0.05, Math.min(1, Number(power) || 0.55));
+    this._fkPower = v;
+    if (this._el.fkPowerFill) this._el.fkPowerFill.style.height = `${Math.round(v * 100)}%`;
+    if (this._el.fkPowerPct) this._el.fkPowerPct.textContent = `${Math.round(v * 100)}%`;
   }
 
   showDesktopBlockIfNeeded() {

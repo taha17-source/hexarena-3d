@@ -7,8 +7,8 @@ export const PITCH = {
   HALF_W: 30,
   HALF_H: 19,
   CORNER_RADIUS: 4.0,
-  GOAL_WIDTH: 7.8,      // Z: -3.9 .. +3.9
-  GOAL_HALF_W: 3.9,
+  GOAL_WIDTH: 8.6,      // Z: -4.3 .. +4.3 (bir tık büyütüldü)
+  GOAL_HALF_W: 4.3,
   GOAL_DEPTH: 2.6,
   GOAL_HEIGHT: 2.75,
   POST_RADIUS: 0.14,

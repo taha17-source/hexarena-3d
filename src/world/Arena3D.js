@@ -639,6 +639,22 @@ export class Arena3D {
     this.selfDiscMesh.visible = false;
     this.scene.add(this.selfDiscMesh);
 
+    // Frikik nişan yayı (çizilen yörünge önizlemesi)
+    this._fkArcPos = new Float32Array(33 * 3);
+    const arcGeo = new THREE.BufferGeometry();
+    arcGeo.setAttribute('position', new THREE.BufferAttribute(this._fkArcPos, 3));
+    arcGeo.setDrawRange(0, 0);
+    this.fkArcLine = new THREE.Line(arcGeo, new THREE.LineBasicMaterial({
+      color: 0xfacc15, transparent: true, opacity: 0.95, depthWrite: false,
+    }));
+    this.fkArcLine.frustumCulled = false;
+    this.fkArcLine.visible = false;
+    this.scene.add(this.fkArcLine);
+    this._fkCamOn = false;
+    this._fkBallX = 0;
+    this._fkBallZ = 0;
+    this._fkGoalSign = 1;
+
     // 19. Player Ground HUD Rings (1 draw call)
     const hudGeo = new THREE.PlaneGeometry(PHYSICS.PLAYER_RADIUS * 3.1, PHYSICS.PLAYER_RADIUS * 3.1);
     hudGeo.rotateX(-Math.PI * 0.5);
@@ -1235,7 +1251,17 @@ export class Arena3D {
     const focusX = humanP ? bx * 0.68 + humanP.x * 0.32 : bx;
     const focusZ = humanP ? bz * 0.68 + humanP.z * 0.32 : bz;
 
-    if (this.cameraMode === 'top') {
+    if (this._fkCamOn) {
+      // Frikik: kamera topun arkasında, kaleye bakıyor (PES tarzı)
+      const gx = this._fkGoalSign * PITCH.HALF_W;
+      let dx = gx - this._fkBallX;
+      let dz = -this._fkBallZ;
+      const dl = Math.hypot(dx, dz) || 1;
+      dx /= dl;
+      dz /= dl;
+      this._camTarget.set(this._fkBallX - dx * 7.5, 2.7, this._fkBallZ - dz * 7.5);
+      this._camLook.set(this._fkBallX + dx * 11, 1.1, this._fkBallZ + dz * 11);
+    } else if (this.cameraMode === 'top') {
       this._camTarget.set(focusX * 0.45, 36.0, focusZ * 0.35 + 10.5);
       this._camLook.set(focusX * 0.45, 0, focusZ * 0.35);
     } else if (this.cameraMode === 'follow') {
@@ -1266,6 +1292,29 @@ export class Arena3D {
     }
 
     this.camera.lookAt(this._camLook);
+  }
+
+  setFreeKickCamera(x, z, goalSign, on) {
+    this._fkCamOn = on;
+    if (on) {
+      this._fkBallX = x;
+      this._fkBallZ = z;
+      this._fkGoalSign = goalSign >= 0 ? 1 : -1;
+    } else {
+      this.fkArcLine.visible = false;
+    }
+  }
+
+  setFkArc(points, count) {
+    if (!points || count < 2) {
+      this.fkArcLine.visible = false;
+      return;
+    }
+    const n = Math.min(count, 33);
+    this._fkArcPos.set(points.subarray(0, n * 3));
+    this.fkArcLine.geometry.getAttribute('position').needsUpdate = true;
+    this.fkArcLine.geometry.setDrawRange(0, n);
+    this.fkArcLine.visible = true;
   }
 
   render() {

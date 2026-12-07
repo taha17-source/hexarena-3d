@@ -183,6 +183,10 @@ const hud = new HUD({
     netClient?.leaveRoom();
     game?.startFreePlay({ ...hud.getSettings(), withDrill: true });
   },
+
+  onFkPower(power) {
+    game?.setFkPower?.(power);
+  },
 });
 
 netClient = new NetClient({

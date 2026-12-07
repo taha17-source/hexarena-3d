@@ -569,7 +569,7 @@ export class PhysicsWorld {
       const shootHeld = inp.shootHeld;
       const finesseHeld = inp.finesseHeld;
       let autoShoot = false;
-      if ((shootHeld || finesseHeld) && (p.hasBall || this._canOneTouch(p))) {
+      if ((shootHeld || finesseHeld || (inp.pressHeld && p.hasBall)) && (p.hasBall || this._canOneTouch(p))) {
         p.kickCharge = Math.min(1, p.kickCharge + dt / PHYSICS.KICK_CHARGE_TIME);
         if (p.kickCharge >= 0.999) {
           autoShoot = true;
@@ -895,6 +895,7 @@ export class PhysicsWorld {
       p.facingX = kx;
       p.facingZ = kz;
     }
+    if (p.isHuman) speed *= 0.55 + Math.min(1, p.kickCharge) * 0.85; // PAS basılı tut = sert pas
     this._releaseBall(p, kx, kz, speed, 0.3, 0, target.index, true, false);
   }
 
@@ -915,6 +916,7 @@ export class PhysicsWorld {
       p.facingX = kx;
       p.facingZ = kz;
     }
+    if (p.isHuman) speed *= 0.55 + Math.min(1, p.kickCharge) * 0.85;
     this._releaseBall(p, kx, kz, speed, 0.45, 0, target.index, true, false);
   }
 
@@ -935,6 +937,7 @@ export class PhysicsWorld {
       p.facingX = kx;
       p.facingZ = kz;
     }
+    if (p.isHuman) speed *= 0.55 + Math.min(1, p.kickCharge) * 0.85;
     this._releaseBall(p, kx, kz, speed, PHYSICS.LOFT_VY * 1.05, 0, target.index, true, true);
   }
 
@@ -976,6 +979,7 @@ export class PhysicsWorld {
       p.facingX = kx;
       p.facingZ = kz;
     }
+    if (p.isHuman) speed *= 0.55 + Math.min(1, p.kickCharge) * 0.85;
     this._releaseBall(p, kx, kz, speed, PHYSICS.LOFT_VY, 0, target.index, true, true);
   }
 
@@ -1015,6 +1019,12 @@ export class PhysicsWorld {
     if (p.stamina <= 0) p.sprintExhausted = true;
     p.kickAnim = 1.0;
     this._emit('onSkill', p.x, 0.3, p.z, 0.4, 0, p.team, p.index, -1, false, false, false);
+  }
+
+  executeFreeKick(p, dirX, dirZ, speed, vy, spinY) {
+    if (!p || !p.hasBall) return false;
+    this._releaseBall(p, dirX, dirZ, speed, vy, spinY, -1, false, false, 'power');
+    return true;
   }
 
   _executePesShot(p, charge) {
