@@ -746,8 +746,8 @@ body.is-fullscreen .fullscreen-global-btn {
 
 .mc-stick {
   position: fixed;
-  width: 112px;
-  height: 112px;
+  width: 84px;
+  height: 84px;
   border-radius: 50%;
   border: 2px solid rgba(255, 255, 255, 0.26);
   background: rgba(15, 23, 42, 0.35);
@@ -760,8 +760,8 @@ body.is-fullscreen .fullscreen-global-btn {
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 48px;
-  height: 48px;
+  width: 38px;
+  height: 38px;
   border-radius: 50%;
   background: rgba(56, 189, 248, 0.82);
   border: 2px solid #fff;
@@ -808,6 +808,8 @@ body.is-fullscreen .fullscreen-global-btn {
 .mobile-controls.mode-defense .mc-btn-shoot { border-color: #fb923c; background: rgba(194, 65, 12, 0.78); }
 .mobile-controls.mode-defense .mc-btn-pass { border-color: #60a5fa; background: rgba(30, 64, 175, 0.78); }
 .mobile-controls.mode-defense .mc-btn-through { border-color: #a78bfa; background: rgba(91, 33, 182, 0.78); }
+/* Savunmada tek ana buton BASKI: şut konumunda, büyük */
+.mobile-controls.mode-defense .mc-btn-pass { width: 80px; height: 80px; right: 4px; bottom: 4px; }
 
 @media (max-width: 780px) {
   .lobby-main-grid { grid-template-columns: 1fr; }

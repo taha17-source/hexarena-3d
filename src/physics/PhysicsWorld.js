@@ -921,8 +921,9 @@ export class PhysicsWorld {
       const goalDirX = gx / gLen;
       const goalDirZ = gz / gLen;
 
-      kx = p.aimX * 0.45 + goalDirX * 0.55;
-      kz = p.aimZ * 0.45 + goalDirZ * 0.55;
+      // Oyuncunun nişanı baskın: kalenin istediği köşesine şut atılabilir.
+      kx = p.aimX * 0.72 + goalDirX * 0.28;
+      kz = p.aimZ * 0.72 + goalDirZ * 0.28;
       const len = Math.hypot(kx, kz) || 1;
       kx /= len;
       kz /= len;
@@ -942,8 +943,9 @@ export class PhysicsWorld {
     const oppGoalX = p.team === MATCH.TEAM_BLUE ? PITCH.HALF_W : -PITCH.HALF_W;
     const attackSign = p.team === MATCH.TEAM_BLUE ? 1 : -1;
 
-    // Far post = the post on the opposite side from the shooter
-    const farPostZ = p.z >= 0 ? -PITCH.GOAL_HALF_W + 0.45 : PITCH.GOAL_HALF_W - 0.45;
+    // Hedef direk: nişan bir yana bakıyorsa o yana, yoksa uzak direk
+    const aimSide = Math.abs(p.aimZ) > 0.15 ? Math.sign(p.aimZ) : (p.z >= 0 ? -1 : 1);
+    const farPostZ = aimSide * (PITCH.GOAL_HALF_W - 0.45);
     const gx = oppGoalX - p.x;
     const gz = farPostZ - p.z;
 

@@ -200,13 +200,13 @@ export class Controls {
     };
 
     if (isDef) {
-      // Defense: MÜDAHALE (Kayma), BASKI, PRES, DEPAR
-      setBtn(d.btnShoot, '🦶', 'MÜDAHALE');
-      setBtn(d.btnFinesse, '🧱', 'BASKI');
+      // Defense: tek aksiyon butonu BASKI (basılı tut = baskı, dokun = müdahale,
+      // yukarı kaydır = kayarak müdahale). PRES çağrısı ve ayrı MÜDAHALE kalktı.
       setBtn(d.btnPass, '🛡️', 'BASKI');
-      setBtn(d.btnThrough, '📣', 'PRES');
       setBtn(d.btnSprint, '🏃', 'DEPAR');
+      d.btnShoot?.classList.add('hidden');
       d.btnFinesse?.classList.add('hidden');
+      d.btnThrough?.classList.add('hidden');
     } else {
       // Attack: ŞUT (swipe down=Plase, swipe up=Aşırtma), PLASE, PAS (swipe up=Yüksek), ARA PAS, DEPAR
       setBtn(d.btnShoot, '⚽', 'ŞUT');
@@ -215,6 +215,8 @@ export class Controls {
       setBtn(d.btnThrough, '⚡', 'ARA PAS');
       setBtn(d.btnSprint, '🏃', 'DEPAR');
       d.btnFinesse?.classList.remove('hidden');
+      d.btnShoot?.classList.remove('hidden');
+      d.btnThrough?.classList.remove('hidden');
     }
   }
 
@@ -575,7 +577,7 @@ export class Controls {
   }
 
   _updateStick(x, y) {
-    const maxR = 46;
+    const maxR = 34;
     const dx = x - this._stickOriginX;
     const dy = y - this._stickOriginY;
     const dist = Math.hypot(dx, dy);
@@ -637,9 +639,11 @@ export class Controls {
         st.hasAim = true;
       }
     } else {
+      // Fare yoksa (mobil çubuk / klavye): nişan son hareket yönüdür ve
+      // fizik bunu kullanır; böylece şut köşesi çubuk yönüyle seçilir.
       st.aimX = this._lastDirX;
       st.aimZ = this._lastDirZ;
-      st.hasAim = false;
+      st.hasAim = true;
     }
 
     st.shootHeld = this._kbShootHeld || this._mouseShootHeld || this._touchShootHeld;

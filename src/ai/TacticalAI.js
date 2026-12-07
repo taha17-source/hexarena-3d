@@ -333,6 +333,18 @@ export class TacticalAI {
     const goalTargetZ = Math.max(-2.6, Math.min(2.6, -p.z * 0.35));
     bs.targetX = oppGoalX - atkSign * 6.0;
     bs.targetZ = goalTargetZ;
+    // Önündeki rakibe yandan kaçış: düz duvara sürme yerine boş kanala yönel
+    for (let i = 0; i < 6; i++) {
+      const op = physics.players[i];
+      if (!op.active || op.team === p.team) continue;
+      const odx = op.x - p.x;
+      const odz = op.z - p.z;
+      if (odx * atkSign > 0.5 && Math.abs(odz) < 2.2 && odx * odx + odz * odz < 10.2) {
+        bs.targetZ += odz >= 0 ? -2.8 : 2.8;
+        break;
+      }
+    }
+    bs.targetZ = Math.max(-PITCH.HALF_H + 2.0, Math.min(PITCH.HALF_H - 2.0, bs.targetZ));
     bs.sprint = distToOppGoal > 13.0;
     bs.pressHeld = false;
 
@@ -512,6 +524,12 @@ export class TacticalAI {
           bs.sprint = Math.hypot(bs.targetX - p.x, bs.targetZ - p.z) > 2.2;
           bs.pressHeld = false;
         }
+      } else if (b.carrierIndex === -1 && Math.abs(b.x - ownGoalX) < 8.0 && Math.abs(b.z) < 7.0) {
+        // Ceza sahası önünde boş top: saldıranlardan önce al ve uzaklaştır
+        bs.targetX = predX;
+        bs.targetZ = predZ;
+        bs.sprint = true;
+        bs.pressHeld = false;
       } else {
         // Default sweep
         bs.targetX = ownGoalX + atkSign * 2.4;
