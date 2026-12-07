@@ -843,6 +843,9 @@ export class Arena3D {
   resize(width, height) {
     const w = Math.max(1, Math.round(Number(width) || 0));
     const h = Math.max(1, Math.round(Number(height) || 0));
+    this._aspect = w / h;
+    // Dikey ekranda yatay görüş daralır: FOV'u genişlet, saha sığsın
+    this.camera.fov = this._aspect < 1 ? 58 : this._aspect < 1.4 ? 50 : 44;
 
     // Aynı boyutla art arda çağrı gelirse boşuna GPU/bellek işi yapma.
     if (w === this._viewportW && h === this._viewportH) return;
@@ -1224,6 +1227,15 @@ export class Arena3D {
       // PES BroadCast TV Angle
       this._camTarget.set(focusX * 0.65, 22.5, focusZ * 0.45 + 24.5);
       this._camLook.set(focusX * 0.78, 0.35, focusZ * 0.62);
+    }
+
+    // Dikey ekranda kamerayı geri çek (kenarlar+arkadaşlar görünsün)
+    const aspect = this._aspect || (this.camera.aspect || 1.6);
+    if (aspect < 1.25) {
+      const pull = Math.min(1.85, 1.25 / Math.max(0.45, aspect));
+      this._camTarget.x = this._camLook.x + (this._camTarget.x - this._camLook.x) * pull;
+      this._camTarget.y = this._camLook.y + (this._camTarget.y - this._camLook.y) * pull;
+      this._camTarget.z = this._camLook.z + (this._camTarget.z - this._camLook.z) * pull;
     }
 
     const smooth = Math.min(1, dt * 6.5);

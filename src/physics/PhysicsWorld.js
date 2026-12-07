@@ -1046,6 +1046,19 @@ export class PhysicsWorld {
       }
     }
 
+    if (p.isHuman) {
+      // Hızlı giderken şut doğal olarak ileri kayar (koşu yönüne hafif çekim)
+      const spd = Math.hypot(p.vx, p.vz);
+      if (spd > 6.0) {
+        const vw = Math.min(0.35, (spd - 6.0) * 0.05);
+        kx = kx * (1 - vw) + (p.vx / spd) * vw;
+        kz = kz * (1 - vw) + (p.vz / spd) * vw;
+        const l2 = Math.hypot(kx, kz) || 1;
+        kx /= l2;
+        kz /= l2;
+      }
+    }
+
     p.facingX = kx;
     p.facingZ = kz;
 
