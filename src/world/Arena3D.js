@@ -1106,7 +1106,7 @@ export class Arena3D {
 
     // Active Player Floating Cursor Triangle (▼)
     if (humanP && !isLobby) {
-      this.activeCursorMesh.visible = true;
+      this.activeCursorMesh.visible = !this._fkCamOn && !this._gkCamOn;
       const hx = humanP.prevX + (humanP.x - humanP.prevX) * alpha;
       const hz = humanP.prevZ + (humanP.z - humanP.prevZ) * alpha;
       this.activeCursorMesh.position.set(hx, 2.38 + Math.sin(this._time * 6.0) * 0.09, hz);
@@ -1119,6 +1119,7 @@ export class Arena3D {
       this.selfDiscMesh.visible = false;
     }
 
+    this.nameplatesInstanced.visible = !this._fkCamOn && !this._gkCamOn;
     this.playerTorsos.instanceMatrix.needsUpdate = true;
     this.playerShorts.instanceMatrix.needsUpdate = true;
     this.playerHeads.instanceMatrix.needsUpdate = true;
@@ -1281,14 +1282,14 @@ export class Arena3D {
       this._camTarget.set(this._fkBallX - dx * 7.5, 2.7, this._fkBallZ - dz * 7.5);
       this._camLook.set(this._fkBallX + dx * 11, 1.1, this._fkBallZ + dz * 11);
     } else if (this._gkCamOn && humanP) {
-      // Kaleci gözünden: kalecinin arkasından sahaya bakış
-      let dx = -humanP.x;
-      let dz = -humanP.z;
+      // Kaleci gözünden: topun arkasında, omuz hizasında bakış (PES penaltı kamerası)
+      let dx = humanP.x - bx;
+      let dz = humanP.z - bz;
       const dl = Math.hypot(dx, dz) || 1;
       dx /= dl;
       dz /= dl;
-      this._camTarget.set(humanP.x - dx * 10.5, 4.8, humanP.z - dz * 10.5);
-      this._camLook.set(humanP.x + dx * 16, 0.8, humanP.z + dz * 16);
+      this._camTarget.set(humanP.x + dx * 3.4, 3.1, humanP.z + dz * 3.4);
+      this._camLook.set(bx, 1.0, bz);
     } else if (this.cameraMode === 'top') {
       this._camTarget.set(focusX * 0.45, 36.0, focusZ * 0.35 + 10.5);
       this._camLook.set(focusX * 0.45, 0, focusZ * 0.35);
