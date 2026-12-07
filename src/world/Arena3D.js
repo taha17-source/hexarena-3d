@@ -1033,6 +1033,9 @@ export class Arena3D {
 
       if (p.isHuman) humanP = p;
 
+      const isFirstPersonGk = !isLobby && !this._fkCamOn && p.isHuman && (this._gkCamOn || p.isGK);
+      const gkScale = p.isGK ? 1.13 : 1.0;
+
       const px = p.prevX + (p.x - p.prevX) * alpha;
       const pz = p.prevZ + (p.z - p.prevZ) * alpha;
       // Facing angle around Y: local +Z faces forward
@@ -1041,54 +1044,78 @@ export class Arena3D {
       const lean = isSliding ? -0.92 : Math.min(0.24, p.speedNorm * 0.16);
       const bobY = isSliding ? -0.34 : Math.abs(Math.sin(p.stridePhase)) * 0.05 * Math.min(1, p.speedNorm);
 
-      // Torso, Shorts, Head, Hair
-      this._pos.set(px, bobY, pz);
-      this._euler.set(lean, yaw, 0, 'YXZ');
-      this._quat.setFromEuler(this._euler);
-      this._scale.set(1, 1, 1);
-      this._mat4.compose(this._pos, this._quat, this._scale);
-      this.playerTorsos.setMatrixAt(i, this._mat4);
-      this.playerShorts.setMatrixAt(i, this._mat4);
-      this.playerHeads.setMatrixAt(i, this._mat4);
-      this.playerHair.setMatrixAt(i, this._mat4);
-
-      // Left & Right Legs (hip height 0.48m, +/-0.12m lateral)
-      const cosY = Math.cos(yaw);
-      const sinY = Math.sin(yaw);
-      const swing = isSliding ? 1.05 : Math.sin(p.stridePhase) * 0.65 * Math.min(1, p.speedNorm);
-      const kickSwing = p.kickAnim > 0 ? Math.sin(p.kickAnim * Math.PI) * 1.1 : 0;
-
-      for (let side = 0; side < 2; side++) {
-        const lat = side === 0 ? -0.12 : 0.12;
-        const hipX = px + cosY * lat;
-        const hipZ = pz - sinY * lat;
-        const hipY = isSliding ? 0.20 : 0.48 + bobY;
-        const legAng = side === 0 ? swing : -swing - kickSwing;
-
-        this._pos.set(hipX, hipY, hipZ);
-        this._euler.set(legAng, yaw, 0, 'YXZ');
+      // Torso, Shorts, Head, Hair (hide own body in 1st-person GK POV so nothing clips the camera)
+      if (isFirstPersonGk) {
+        this._scale.set(0, 0, 0);
+        this._pos.set(px, -10, pz);
+        this._quat.identity();
+        this._mat4.compose(this._pos, this._quat, this._scale);
+        this.playerTorsos.setMatrixAt(i, this._mat4);
+        this.playerShorts.setMatrixAt(i, this._mat4);
+        this.playerHeads.setMatrixAt(i, this._mat4);
+        this.playerHair.setMatrixAt(i, this._mat4);
+        this.playerLegs.setMatrixAt(i * 2, this._mat4);
+        this.playerLegs.setMatrixAt(i * 2 + 1, this._mat4);
+        this.playerArms.setMatrixAt(i * 2, this._mat4);
+        this.playerArms.setMatrixAt(i * 2 + 1, this._mat4);
+        this.nameplatesInstanced.setMatrixAt(i, this._mat4);
+      } else {
+        this._pos.set(px, bobY, pz);
+        this._euler.set(lean, yaw, 0, 'YXZ');
         this._quat.setFromEuler(this._euler);
-        this._mat4B.compose(this._pos, this._quat, this._scale);
-        this.playerLegs.setMatrixAt(i * 2 + side, this._mat4B);
+        this._scale.set(gkScale, gkScale, gkScale);
+        this._mat4.compose(this._pos, this._quat, this._scale);
+        this.playerTorsos.setMatrixAt(i, this._mat4);
+        this.playerShorts.setMatrixAt(i, this._mat4);
+        this.playerHeads.setMatrixAt(i, this._mat4);
+        this.playerHair.setMatrixAt(i, this._mat4);
 
-        // Arms (shoulder height 1.06m, +/-0.29m lateral)
-        const armLat = side === 0 ? -0.29 : 0.29;
-        const shX = px + cosY * armLat;
-        const shZ = pz - sinY * armLat;
-        const shY = isSliding ? 0.56 : 1.06 + bobY;
-        const armAng = side === 0 ? -swing * 0.75 : swing * 0.75;
+        // Left & Right Legs (hip height 0.48m, +/-0.12m lateral, scaled for taller GK)
+        const cosY = Math.cos(yaw);
+        const sinY = Math.sin(yaw);
+        const swing = isSliding ? 1.05 : Math.sin(p.stridePhase) * 0.65 * Math.min(1, p.speedNorm);
+        const kickSwing = p.kickAnim > 0 ? Math.sin(p.kickAnim * Math.PI) * 1.1 : 0;
 
-        this._pos.set(shX, shY, shZ);
-        this._euler.set(armAng, yaw, side === 0 ? -0.14 : 0.14, 'YXZ');
-        this._quat.setFromEuler(this._euler);
-        this._mat4B.compose(this._pos, this._quat, this._scale);
-        this.playerArms.setMatrixAt(i * 2 + side, this._mat4B);
+        for (let side = 0; side < 2; side++) {
+          const lat = (side === 0 ? -0.12 : 0.12) * gkScale;
+          const hipX = px + cosY * lat;
+          const hipZ = pz - sinY * lat;
+          const hipY = (isSliding ? 0.20 : 0.48 + bobY) * gkScale;
+          const legAng = side === 0 ? swing : -swing - kickSwing;
+
+          this._pos.set(hipX, hipY, hipZ);
+          this._euler.set(legAng, yaw, 0, 'YXZ');
+          this._quat.setFromEuler(this._euler);
+          this._mat4B.compose(this._pos, this._quat, this._scale);
+          this.playerLegs.setMatrixAt(i * 2 + side, this._mat4B);
+
+          // Arms (shoulder height 1.06m, +/-0.29m lateral, scaled for taller GK)
+          const armLat = (side === 0 ? -0.29 : 0.29) * gkScale;
+          const shX = px + cosY * armLat;
+          const shZ = pz - sinY * armLat;
+          const shY = (isSliding ? 0.56 : 1.06 + bobY) * gkScale;
+          const armAng = side === 0 ? -swing * 0.75 : swing * 0.75;
+
+          this._pos.set(shX, shY, shZ);
+          this._euler.set(armAng, yaw, side === 0 ? -0.14 : 0.14, 'YXZ');
+          this._quat.setFromEuler(this._euler);
+          this._mat4B.compose(this._pos, this._quat, this._scale);
+          this.playerArms.setMatrixAt(i * 2 + side, this._mat4B);
+        }
+
+        // Floating Nameplate
+        this._pos.set(px, 1.92 * gkScale, pz);
+        this._quat.copy(this.camera.quaternion);
+        this._scale.set(1, 1, 1);
+        this._mat4.compose(this._pos, this._quat, this._scale);
+        this.nameplatesInstanced.setMatrixAt(i, this._mat4);
       }
 
       // Ground HUD Ring
       this._pos.set(px, 0.025, pz);
       this._euler.set(0, Math.atan2(p.aimX, p.aimZ), 0);
       this._quat.setFromEuler(this._euler);
+      this._scale.set(1, 1, 1);
       this._mat4.compose(this._pos, this._quat, this._scale);
       this.playerHudInstanced.setMatrixAt(i, this._mat4);
 
@@ -1096,22 +1123,17 @@ export class Arena3D {
       this._hudAttrData[i * 4 + 1] = p.stamina / PHYSICS.STAMINA_MAX;
       this._hudAttrData[i * 4 + 2] = p.isHuman ? 1.0 : 0.0;
       this._hudAttrData[i * 4 + 3] = p.hasBall ? 1.0 : 0.0;
-
-      // Floating Nameplate
-      this._pos.set(px, 1.92, pz);
-      this._quat.copy(this.camera.quaternion);
-      this._mat4.compose(this._pos, this._quat, this._scale);
-      this.nameplatesInstanced.setMatrixAt(i, this._mat4);
     }
 
     // Active Player Floating Cursor Triangle (▼)
+    const isHumanGkPov = humanP && (this._gkCamOn || humanP.isGK);
     if (humanP && !isLobby) {
-      this.activeCursorMesh.visible = !this._fkCamOn && !this._gkCamOn;
+      this.activeCursorMesh.visible = !this._fkCamOn && !isHumanGkPov;
       const hx = humanP.prevX + (humanP.x - humanP.prevX) * alpha;
       const hz = humanP.prevZ + (humanP.z - humanP.prevZ) * alpha;
       this.activeCursorMesh.position.set(hx, 2.38 + Math.sin(this._time * 6.0) * 0.09, hz);
       this.activeCursorMesh.rotation.y = this._time * 2.2;
-      this.selfDiscMesh.visible = true;
+      this.selfDiscMesh.visible = !isHumanGkPov;
       this.selfDiscMesh.position.set(hx, 0.03, hz);
       this.selfDiscMesh.material.opacity = 0.22 + Math.sin(this._time * 6.0) * 0.07;
     } else {
@@ -1281,15 +1303,16 @@ export class Arena3D {
       }
       this._camTarget.set(this._fkBallX - dx * 7.5, 2.7, this._fkBallZ - dz * 7.5);
       this._camLook.set(this._fkBallX + dx * 11, 1.1, this._fkBallZ + dz * 11);
-    } else if (this._gkCamOn && humanP) {
-      // Kaleci gözünden: topun arkasında, omuz hizasında bakış (PES penaltı kamerası)
-      let dx = humanP.x - bx;
-      let dz = humanP.z - bz;
-      const dl = Math.hypot(dx, dz) || 1;
-      dx /= dl;
-      dz /= dl;
-      this._camTarget.set(humanP.x + dx * 3.4, 3.1, humanP.z + dz * 3.4);
-      this._camLook.set(bx, 1.0, bz);
+    } else if ((this._gkCamOn || (humanP && humanP.isGK)) && humanP) {
+      // Gerçek Birinci Şahıs Kaleci Gözü (1st-person GK POV): göz hizasında doğrudan sahaya ve topa bakış
+      let toBallX = bx - humanP.x;
+      let toBallZ = bz - humanP.z;
+      const dl = Math.hypot(toBallX, toBallZ) || 1;
+      toBallX /= dl;
+      toBallZ /= dl;
+      const eyeY = humanP.slideTimer > 0 ? 1.15 : 1.84;
+      this._camTarget.set(humanP.x + toBallX * 0.22, eyeY, humanP.z + toBallZ * 0.22);
+      this._camLook.set(bx, Math.max(0.75, 1.05), bz);
     } else if (this.cameraMode === 'top') {
       this._camTarget.set(focusX * 0.45, 36.0, focusZ * 0.35 + 10.5);
       this._camLook.set(focusX * 0.45, 0, focusZ * 0.35);
@@ -1303,15 +1326,16 @@ export class Arena3D {
     }
 
     // Dikey ekranda kamerayı geri çek (kenarlar+arkadaşlar görünsün)
+    const isGkPov = (this._gkCamOn || (humanP && humanP.isGK)) && humanP;
     const aspect = this._aspect || (this.camera.aspect || 1.6);
-    if (aspect < 1.25 && !this._fkCamOn && !this._gkCamOn) {
+    if (aspect < 1.25 && !this._fkCamOn && !isGkPov) {
       const pull = Math.min(1.85, 1.25 / Math.max(0.45, aspect));
       this._camTarget.x = this._camLook.x + (this._camTarget.x - this._camLook.x) * pull;
       this._camTarget.y = this._camLook.y + (this._camTarget.y - this._camLook.y) * pull;
       this._camTarget.z = this._camLook.z + (this._camTarget.z - this._camLook.z) * pull;
     }
 
-    const smooth = Math.min(1, dt * 6.5);
+    const smooth = Math.min(1, dt * (isGkPov ? 14.0 : 6.5));
     this.camera.position.lerp(this._camTarget, smooth);
 
     if (this._camShake > 0.005) {

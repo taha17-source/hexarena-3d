@@ -33,6 +33,7 @@ export const PHYSICS = {
   BALL_RADIUS: 0.28,
   BALL_MASS: 0.42,
   BALL_DAMPING: 0.986,        // natural grass roll friction
+  BALL_AIR_DRAG: 0.9992,      // per 60Hz-equivalent step, applied to a rising ball only
   BALL_WALL_RESTITUTION: 0.56,// damped stadium board cushion (not pinball!)
   BALL_POST_RESTITUTION: 0.86,
   BALL_PLAYER_RESTITUTION: 0.48,
@@ -51,8 +52,9 @@ export const PHYSICS = {
   SHOT_MIN_SPEED: 20.0,
   SHOT_MAX_SPEED: 33.0,
   KICK_CHARGE_TIME: 0.46,
-  LOFT_VY: 7.6,
+  LOFT_VY: 8.6,
   CHIP_SHOT_VY: 8.8,
+  FREEKICK_MIN_VY: 5.2,       // set-piece shots always lift into the 2.5m+ band
   FINESSE_MIN_SPEED: 18.0,
   FINESSE_MAX_SPEED: 25.5,
   FINESSE_SPIN: 12.5,

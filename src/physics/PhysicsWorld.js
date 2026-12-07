@@ -39,6 +39,7 @@ function createInputSlot() {
     loftThroughPressed: false,
     divePressed: false,
     diveUp: false,
+    slidePressed: false,
   };
 }
 
@@ -261,6 +262,7 @@ export class PhysicsWorld {
     if (src.powerPressed) dst.powerPressed = true;
     if (src.loftThroughPressed) dst.loftThroughPressed = true;
     if (src.divePressed) dst.divePressed = true;
+    if (src.slidePressed) dst.slidePressed = true;
     dst.diveUp = Boolean(src.diveUp);
   }
 
@@ -391,6 +393,7 @@ export class PhysicsWorld {
       inp.loftThroughPressed = false;
       inp.divePressed = false;
       inp.diveUp = false;
+      inp.slidePressed = false;
     }
   }
 
@@ -487,6 +490,7 @@ export class PhysicsWorld {
       inp.loftThroughPressed = false;
       inp.divePressed = false;
       inp.diveUp = false;
+      inp.slidePressed = false;
     }
 
     // 5. Goal check & flush queued callbacks (onGoal, onKick, onPassConfirmed, etc.)
@@ -733,8 +737,8 @@ export class PhysicsWorld {
           if (pressEdge && p.tackleCooldown <= 0) {
             this._tryStandingTackle(p);
           }
-          // Sliding tackle
-          if (inp.shootJustPressed && p.slideCooldown <= 0 && p.slideTimer <= 0) {
+          // Sliding tackle (human shoots with the tackle button; AI bots flag slidePressed)
+          if ((inp.shootJustPressed || inp.slidePressed) && p.slideCooldown <= 0 && p.slideTimer <= 0) {
             this._startSlideTackle(p);
           }
           // Teammate press call
@@ -991,7 +995,7 @@ export class PhysicsWorld {
       const kx = dx / len;
       const kz = dz / len;
       const speed = 15.5 + c * 7.0;               // şut gücüne bağlı: 15.5 .. 22.5 m/s
-      const vy = 9.2 + c * 2.8;                   // 9.2 .. 12.0 m/s lift (hemen düşmez)
+      const vy = PHYSICS.CHIP_SHOT_VY + c * 2.8;  // 8.8 .. 11.6 m/s lift (hemen düşmez)
       p.facingX = kx;
       p.facingZ = kz;
       this._releaseBall(p, kx, kz, speed, vy, 0, -1, false, true, 'chip');
@@ -1034,21 +1038,23 @@ export class PhysicsWorld {
     b.x = p.x + dirX * spawnDist;
     b.z = p.z + dirZ * spawnDist;
     b.y = 0;
-    const knock = sprinting ? 13.0 : 11.0;
-    b.vx = dirX * knock + p.vx * 0.25;
-    b.vz = dirZ * knock + p.vz * 0.25;
+    const knock = sprinting ? 15.5 : 13.0;
+    b.vx = dirX * knock + p.vx * 0.2;
+    b.vz = dirZ * knock + p.vz * 0.2;
     b.vy = 0;
     b.spinY = 0;
     b.shotStyle = '';
     b.lastPassTeam = p.team; // kendi vuruşun: ilk kontrolde takılma
     this.intendedReceiverIndex = p.index;
     p.chaseBallTimer = 1.2;
-    p.trapLockTimer = 0.28; // top öne gitsin, aynı karede geri tutulmasın
-    // Oyuncu patlaması
-    const burst = sprinting ? 12.5 : 10.0;
-    p.vx += dirX * burst;
-    p.vz += dirZ * burst;
-    p.skillTimer = sprinting ? 0.38 : 0.3;
+    p.trapLockTimer = 0.16; // oyuncu ve top birlikte ileri fırlasın
+    // Oyuncu + top birlikte patlama (sadece topu değil kendini de ileri fırlat)
+    const burst = sprinting ? 17.5 : 14.5;
+    p.vx = dirX * burst;
+    p.vz = dirZ * burst;
+    p.facingX = dirX;
+    p.facingZ = dirZ;
+    p.skillTimer = sprinting ? 0.45 : 0.36;
     p.skillCooldown = 1.1;
     p.stamina = Math.max(0, p.stamina - 12);
     if (p.stamina <= 0) p.sprintExhausted = true;
@@ -1058,7 +1064,10 @@ export class PhysicsWorld {
 
   executeFreeKick(p, dirX, dirZ, speed, vy, spinY) {
     if (!p || !p.hasBall) return false;
-    this._releaseBall(p, dirX, dirZ, speed, vy, spinY, -1, false, false, 'power');
+    // Guarantee real lift on set-piece strikes: even a flat "power" free kick
+    // must climb into the 2.5m+ band or the keeper eats it every time.
+    const lift = Math.max(vy, PHYSICS.FREEKICK_MIN_VY);
+    this._releaseBall(p, dirX, dirZ, speed, lift, spinY, -1, false, false, 'power');
     return true;
   }
 
@@ -1126,7 +1135,15 @@ export class PhysicsWorld {
     p.facingZ = kz;
 
     const speed = PHYSICS.SHOT_MIN_SPEED + (PHYSICS.SHOT_MAX_SPEED - PHYSICS.SHOT_MIN_SPEED) * c;
-    const vy = 0.8 + c * 3.8;
+    // Normal şut: basılı tutma gücüne göre top havalanır; %85+ abartılırsa üstten auta gider
+    let vy;
+    if (c < 0.25) {
+      vy = 0.6 + c * 3.2;
+    } else if (c <= 0.85) {
+      vy = 1.4 + ((c - 0.25) / 0.60) * 5.4;
+    } else {
+      vy = 7.4 + ((c - 0.85) / 0.15) * 4.8;
+    }
     this._releaseBall(p, kx, kz, speed, vy, 0, -1, false, false, 'power');
   }
 
@@ -1168,7 +1185,8 @@ export class PhysicsWorld {
     p.facingZ = kz;
 
     const speed = PHYSICS.FINESSE_MIN_SPEED + (PHYSICS.FINESSE_MAX_SPEED - PHYSICS.FINESSE_MIN_SPEED) * c;
-    const vy = 0.7 + c * 2.1;
+    // Finesse keeps a lower, dipping arc (2.5-3.5m peak) - enough to clear bodies but still fit under the bar.
+    const vy = 1.4 + c * 2.6;
     this._releaseBall(p, kx, kz, speed, vy, spinY, -1, false, false, 'finesse');
   }
 
@@ -1331,7 +1349,8 @@ export class PhysicsWorld {
     }
 
     if (b.carrierIndex === -1) {
-      // Magnus curve
+      // Magnus curve: spinY bends the horizontal path, while a lofted ball's
+      // topspin/backspin (vy inverted) adds gentle float/hang for chips and free kicks.
       if (Math.abs(b.spinY) > 0.05) {
         const spd = Math.hypot(b.vx, b.vz);
         if (spd > 1.5) {
@@ -1349,17 +1368,22 @@ export class PhysicsWorld {
       b.vx *= ballDamp;
       b.vz *= ballDamp;
 
-      // Vertical hop + gravity
+      // Vertical flight + gravity. Air drag is far gentler than grass roll
+      // friction so lofted balls carry a crisp 2.5-5.5m arc instead of sinking.
       if (b.y > 0 || Math.abs(b.vy) > 0.02) {
         b.vy -= PHYSICS.BALL_GRAVITY * dt;
+        if (b.vy > 0) b.vy *= Math.pow(PHYSICS.BALL_AIR_DRAG, dt * 60);
         b.y += b.vy * dt;
         if (b.y <= 0) {
           b.y = 0;
-          if (b.vy < -2.2) {
-            b.vy = -b.vy * 0.42;
+          // A genuine hop lands with a small bounce; a lofted pass/shot just skims.
+          if (b.vy < -3.0) {
+            b.vy = -b.vy * 0.34;
+            if (b.vy > 4.5) b.vy = 4.5;
           } else {
             b.vy = 0;
           }
+          b.spinY *= 0.6;
         }
       }
 

@@ -967,3 +967,73 @@ html, body { overscroll-behavior: none; }
   .player-meter-bar { padding: 6px 10px; gap: 10px; }
   .meter-group { width: 88px; }
 }
+
+/* Frikik / Penaltı Şut Tarzı Seçici */
+.fk-style-bar {
+  position: fixed;
+  left: 50%;
+  bottom: max(18px, env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  z-index: 42;
+  display: flex;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 999px;
+  background: rgba(10, 15, 28, 0.82);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  backdrop-filter: blur(8px);
+  pointer-events: auto;
+}
+.fk-style-bar.hidden { display: none !important; }
+.fk-style-btn {
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(30, 41, 59, 0.72);
+  color: #e2e8f0;
+  font-size: 12px;
+  font-weight: 800;
+  padding: 7px 11px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+  touch-action: manipulation;
+  transition: transform 0.1s ease, background 0.15s ease, border-color 0.15s ease;
+}
+.fk-style-btn.active {
+  background: linear-gradient(135deg, #2563eb, #06b6d4);
+  border-color: #67e8f9;
+  color: #ffffff;
+  box-shadow: 0 0 12px rgba(6, 182, 212, 0.45);
+}
+.fk-style-btn:active { transform: scale(0.95); }
+@media (max-width: 680px) {
+  .fk-style-bar { gap: 4px; padding: 5px 6px; }
+  .fk-style-btn { font-size: 11px; padding: 6px 8px; }
+}
+
+/* Duran Top 10 sn Otomatik Aksiyon Çizgisi (Skorbordun Altında) */
+.sp-timer-bar {
+  position: fixed;
+  top: calc(max(10px, env(safe-area-inset-top, 0px)) + 54px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(320px, 68vw);
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.78);
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  overflow: hidden;
+  z-index: 38;
+  pointer-events: none;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
+}
+.sp-timer-bar.hidden { display: none !important; }
+.sp-timer-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #38bdf8, #22d3ee, #facc15);
+  transition: width 0.08s linear;
+}
+.sp-timer-bar.urgent .sp-timer-fill {
+  background: linear-gradient(90deg, #f97316, #ef4444);
+}

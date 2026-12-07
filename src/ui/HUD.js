@@ -122,6 +122,9 @@ export class HUD {
       fkPowerFill: $('fkPowerFill'),
       fkPowerPct: $('fkPowerPct'),
       btnFkShoot: $('btnFkShoot'),
+      fkStyleBar: $('fkStyleBar'),
+      setPieceTimerBar: $('setPieceTimerBar'),
+      setPieceTimerFill: $('setPieceTimerFill'),
       swapModal: $('swapModal'),
       swapFromName: $('swapFromName'),
       btnSwapAccept: $('btnSwapAccept'),
@@ -589,6 +592,16 @@ export class HUD {
       Sfx.click();
     });
 
+    e.fkStyleBar?.querySelectorAll('.fk-style-btn').forEach((btn) => {
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        const style = btn.dataset.fkStyle || 'normal';
+        this.setFkStyle(style);
+        this.handlers.onFkStyleChange?.(style);
+        Sfx.click();
+      });
+    });
+
     // Oda pozisyon tahtası: boş slota geç, doluya takas isteği / host taşıması
     e.roomLobbyPanel?.addEventListener('click', (ev) => {
       const slotEl = ev.target.closest('[data-slot-team]');
@@ -816,6 +829,30 @@ export class HUD {
   showFkAim(on) {
     this._el.fkPowerWrap?.classList.toggle('hidden', !on);
     this._el.btnFkShoot?.classList.toggle('hidden', !on);
+    this._el.fkStyleBar?.classList.toggle('hidden', !on);
+    if (on) this.setFkStyle('normal');
+  }
+
+  setFkStyle(style) {
+    this._el.fkStyleBar?.querySelectorAll('.fk-style-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.fkStyle === style);
+    });
+  }
+
+  setSetPieceTimer(ratio) {
+    const bar = this._el.setPieceTimerBar;
+    const fill = this._el.setPieceTimerFill;
+    if (!bar || !fill) return;
+    if (ratio === null || ratio === undefined || ratio < 0) {
+      bar.classList.add('hidden');
+      bar.classList.remove('urgent');
+      fill.style.width = '0%';
+      return;
+    }
+    const pct = Math.max(0, Math.min(100, ratio * 100));
+    bar.classList.remove('hidden');
+    bar.classList.toggle('urgent', pct >= 70);
+    fill.style.width = `${pct.toFixed(1)}%`;
   }
 
   setFkPower(power) {

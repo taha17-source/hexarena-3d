@@ -96,6 +96,7 @@ function createBotState() {
       loftThroughPressed: false,
       divePressed: false,
       diveUp: false,
+      slidePressed: false,
     },
   };
 }
@@ -143,6 +144,7 @@ export class TacticalAI {
       inp.loftThroughPressed = false;
       inp.divePressed = false;
       inp.diveUp = false;
+      inp.slidePressed = false;
       bs.restartPlay = null;
     }
   }
@@ -229,6 +231,7 @@ export class TacticalAI {
     inp.loftThroughPressed = false;
     inp.divePressed = false;
     inp.diveUp = false;
+    inp.slidePressed = false;
 
     const cfg = this.config;
     const b = physics.ball;
@@ -325,7 +328,8 @@ export class TacticalAI {
       return;
     }
 
-    // Duran top kullanan bot sürerek başlamaz: penaltıda şut, frikikte/autta pas.
+    // Duran top kullanan bot sürerek başlamaz: penaltıda/uzak frikikte şut, yakın frikikte
+    // kavisli/maçalı direkt gol vuruşu, autta pas.
     // GK rolünden önce gelir ki kaleci/aut vuruşları GK erken dönüşüyle yutulmasın.
     if (bs.restartPlay) {
       const play = bs.restartPlay;
@@ -351,6 +355,41 @@ export class TacticalAI {
         inp.shootHeld = true;
         // Charge armed: consume the request now so it is not re-armed next tick.
         bs.restartPlay = null;
+      } else if (distToOppGoal <= 26.0 && play === 'pass') {
+        // Serbest vuruş menzilde: pas yerine doğrudan kaleye taç/fisto vuruşu.
+        // Kaleci hangi yöne kaymışsa diğer üst köşe hedeflenir; uzaktan daha fazla maça.
+        let gkZ = 0;
+        for (let i = 0; i < 6; i++) {
+          const op = physics.players[i];
+          if (op.active && op.team !== p.team && op.isGK) { gkZ = op.z; break; }
+        }
+        const cornerZ = (gkZ > 0 ? -1 : 1) * (PITCH.GOAL_HALF_W - 0.9);
+        const fdx = oppGoalX - p.x;
+        const fdz = cornerZ - p.z;
+        const flen = Math.hypot(fdx, fdz) || 1;
+        // Düşük açılı uzak vuruşlarda şutun kaleyi bulması için hafif asistle
+        bs.aimX = fdx / flen;
+        bs.aimZ = fdz / flen;
+        const jitter = (Math.random() - 0.5) * cfg.aimJitter;
+        const aimAng = Math.atan2(bs.aimZ, bs.aimX) + jitter;
+        bs.aimX = Math.cos(aimAng);
+        bs.aimZ = Math.sin(aimAng);
+        bs.chargingShot = true;
+        // Uzaktan (kavisli) finesse, yakından düz-patlama şut
+        bs.chargingFinesse = distToOppGoal > 14.0;
+        bs.chargeTimer = 0;
+        bs.chargeTarget = distToOppGoal > 20.0 ? 0.40
+          : distToOppGoal > 14.0 ? 0.32
+          : 0.20;
+        if (bs.chargingFinesse) {
+          inp.finesseHeld = true;
+          inp.shootHeld = false;
+        } else {
+          inp.shootHeld = true;
+          inp.finesseHeld = false;
+        }
+        bs.restartPlay = null;
+        return;
       } else {
         const mateIdx = this._findBestOpenMate(physics, p, atkSign);
         if (mateIdx >= 0) {
@@ -373,14 +412,13 @@ export class TacticalAI {
       return;
     }
 
-    // GK distribution: hold briefly then pass out to open teammate
+    // GK distribution: hold briefly then scan for the most open teammate (wide/forward runs preferred)
     if (bs.role === 'GK') {
-      bs.targetX = ownGoalX + atkSign * 5.0;
-      bs.targetZ = p.z * 0.5;
+      bs.targetX = ownGoalX + atkSign * 4.5;
+      bs.targetZ = p.z * 0.45;
       bs.sprint = false;
       bs.pressHeld = false;
 
-      // Dağıtım: baskı varsa hemen, yoksa kısa bekle. Önce güvenli kısa pas (rakibe değil bize).
       let nearestOppD = 1e9;
       for (let i = 0; i < 6; i++) {
         const op = physics.players[i];
@@ -388,53 +426,74 @@ export class TacticalAI {
         const od = Math.hypot(op.x - p.x, op.z - p.z);
         if (od < nearestOppD) nearestOppD = od;
       }
-      if (bs.dribbleTimer > 0.35 || nearestOppD < 2.4) {
-        // 1) En uygun arkadaş: lane'i temiz ve başı en boş olan (rakibe değil bize)
-        let safeIdx = -1;
-        let safeScore = -1e9;
-        let safeLen = 0;
+
+      if (bs.dribbleTimer > 0.28 || nearestOppD < 3.0) {
+        let bestIdx = -1;
+        let bestScore = -1e9;
+        let bestLen = 0;
+        let bestLaneClear = false;
+
         for (let i = 0; i < 6; i++) {
           const m = physics.players[i];
           if (!m.active || m.team !== p.team || m.isGK || i === p.index) continue;
           const md = Math.hypot(m.x - p.x, m.z - p.z);
           if (md < 3.0) continue;
-          if (!this._isPassLaneClear(physics, { x: p.x, z: p.z }, { x: m.x, z: m.z })) continue;
-          let openness = 8;
+
+          const laneClear = this._isPassLaneClear(physics, p.x, p.z, m.x, m.z, p.team, 1.45);
+          let openness = 10.0;
           for (let j = 0; j < 6; j++) {
             const op = physics.players[j];
             if (!op.active || op.team === p.team) continue;
             const od = Math.hypot(op.x - m.x, op.z - m.z);
             if (od < openness) openness = od;
           }
-          const score = openness * 2.0 - md * 0.12 + (m.x - p.x) * atkSign * 0.05;
-          if (score > safeScore) { safeScore = score; safeIdx = i; safeLen = md; }
+
+          const forwardProg = (m.x - p.x) * atkSign;
+          const wideBonus = Math.abs(m.z) > 4.0 ? 2.2 : 0.0;
+          const runBonus = ((m.vx || 0) * atkSign) > 1.0 ? 1.8 : 0.0;
+          const humanBonus = m.isHuman ? 1.6 : 0.0;
+          const laneBonus = laneClear ? 4.5 : -1.5;
+
+          const score = openness * 2.1 + forwardProg * 0.14 + wideBonus + runBonus + humanBonus + laneBonus - md * 0.06;
+          if (score > bestScore) {
+            bestScore = score;
+            bestIdx = i;
+            bestLen = md;
+            bestLaneClear = laneClear;
+          }
         }
-        if (safeIdx >= 0) {
-          const mate = physics.players[safeIdx];
-          const dx = mate.x - p.x;
-          const dz = mate.z - p.z;
-          const len = Math.hypot(dx, dz) || safeLen || 1;
+
+        if (bestIdx >= 0) {
+          const mate = physics.players[bestIdx];
+          const leadT = bestLen > 18.0 ? 0.35 : 0.20;
+          const tx = Math.max(-PITCH.HALF_W + 2.0, Math.min(PITCH.HALF_W - 2.0, mate.x + (mate.vx || 0) * leadT));
+          const tz = Math.max(-PITCH.HALF_H + 2.0, Math.min(PITCH.HALF_H - 2.0, mate.z + (mate.vz || 0) * leadT));
+          const dx = tx - p.x;
+          const dz = tz - p.z;
+          const len = Math.hypot(dx, dz) || bestLen || 1;
           bs.aimX = dx / len;
           bs.aimZ = dz / len;
-          if (len > 20) inp.loftPressed = true;
-          else inp.passPressed = true;
-        } else {
-          const mateIdx = this._findBestOpenMate(physics, p, atkSign);
-          if (mateIdx >= 0) {
-            const mate = physics.players[mateIdx];
-            const dx = mate.x - p.x;
-            const dz = mate.z - p.z;
-            const len = Math.hypot(dx, dz) || 1;
-            bs.aimX = dx / len;
-            bs.aimZ = dz / len;
-            if (len > 20) inp.loftPressed = true;
-            else inp.passPressed = true;
+
+          if (bestLaneClear && bestLen <= 18.5) {
+            inp.passPressed = true;
+          } else if (((mate.vx || 0) * atkSign) > 1.2 && bestLen > 15.0) {
+            inp.loftThroughPressed = true;
           } else {
-            // Seçenek yok: ortaya değil kanada havadan (rakip santrforun üstüne değil)
-            bs.aimX = atkSign * 0.72;
-            bs.aimZ = p.z > 0 ? -0.69 : 0.69;
             inp.loftPressed = true;
           }
+        } else {
+          // No safe teammate: clear to the emptier wide flank, never down the middle into an opponent
+          let leftOpp = 0;
+          let rightOpp = 0;
+          for (let i = 0; i < 6; i++) {
+            const op = physics.players[i];
+            if (!op.active || op.team === p.team) continue;
+            if (op.z < 0) leftOpp++; else rightOpp++;
+          }
+          const flankSign = leftOpp <= rightOpp ? -1 : 1;
+          bs.aimX = atkSign * 0.74;
+          bs.aimZ = flankSign * 0.67;
+          inp.loftPressed = true;
         }
       }
       return;
@@ -492,54 +551,52 @@ export class TacticalAI {
     bs.aimX = gx / gLen;
     bs.aimZ = gz / gLen;
 
-    // 1. Shoot if within scoring range and angle is clean.
-    // Final third'de savunma topu anında dürttüğü için bekleme süresi kısalır;
-    // aksi halde taşıyıcı şut fırsatı bulamadan topu kaybedip pas döngüsüne girer.
+    // 1. Smart shooting: chip if GK rushes out, finesse to far post from angle, power shot when open
     const holdNeed = distToOppGoal < 16.0 ? Math.min(cfg.dribbleHoldMin, 0.12) : cfg.dribbleHoldMin;
-    if (distToOppGoal < 19.5 && bs.dribbleTimer > holdNeed && !bs.chargingShot) {
-      const absZ = Math.abs(p.z);
-      const isWide = absZ > 3.2;
-
-      // Chip: lane blocked by an opponent and GK is far off his line (cfg-driven chance)
-      if (cfg.chipChance > 0 && distToOppGoal < 16.0) {
-        let gkOffLine = false;
-        let laneBlocked = false;
-        for (let i = 0; i < 6; i++) {
-          const op = physics.players[i];
-          if (!op.active || op.team === p.team) continue;
-          if (op.isGK) {
-            const offLine = Math.abs(op.x - oppGoalX);
-            gkOffLine = offLine > 2.8;
-            continue;
-          }
-          const opx = op.x - p.x;
-          const opz = op.z - p.z;
-          const proj = (opx * gx + opz * gz) / gLen;
-          if (proj > 0.6 && proj < gLen - 0.5) {
-            const cx = p.x + (gx / gLen) * proj;
-            const cz = p.z + (gz / gLen) * proj;
-            const dSq = (op.x - cx) * (op.x - cx) + (op.z - cz) * (op.z - cz);
-            if (dSq < 2.89) {
-              laneBlocked = true;
-            }
-          }
-        }
-        if (laneBlocked && gkOffLine && Math.random() < cfg.chipChance) {
-          bs.aimX = gx / gLen;
-          bs.aimZ = gz / gLen;
-          inp.chipPressed = true;
-          return;
+    if (distToOppGoal < 20.0 && bs.dribbleTimer > holdNeed && !bs.chargingShot) {
+      let oppGkX = oppGoalX - atkSign * 1.5;
+      let oppGkZ = 0;
+      let gkOffLine = 0;
+      for (let i = 0; i < 6; i++) {
+        const op = physics.players[i];
+        if (op.active && op.team !== p.team && op.isGK) {
+          oppGkX = op.x;
+          oppGkZ = op.z;
+          gkOffLine = Math.abs(op.x - oppGoalX);
+          break;
         }
       }
 
+      const absZ = Math.abs(p.z);
+      const isAngled = absZ > 2.8;
+
+      // Chip when GK rushes off his line
+      const chipTrigger = gkOffLine > 3.2 && distToOppGoal < 16.5;
+      const chipProb = gkOffLine > 4.8 ? Math.max(cfg.chipChance, 0.45) : cfg.chipChance;
+      if (chipTrigger && chipProb > 0 && Math.random() < chipProb) {
+        const cdx = oppGoalX - p.x;
+        const cdz = -oppGkZ * 0.35 - p.z;
+        const cLen = Math.hypot(cdx, cdz) || 1;
+        bs.aimX = cdx / cLen;
+        bs.aimZ = cdz / cLen;
+        inp.chipPressed = true;
+        return;
+      }
+
+      // Finesse to far post from an angle, or power shot to the corner away from GK
+      const farPostZ = isAngled
+        ? (p.z >= 0 ? -(PITCH.GOAL_HALF_W - 0.75) : (PITCH.GOAL_HALF_W - 0.75))
+        : (oppGkZ >= 0 ? -(PITCH.GOAL_HALF_W - 0.85) : (PITCH.GOAL_HALF_W - 0.85));
+      const sdx = oppGoalX - p.x;
+      const sdz = farPostZ - p.z;
+      const sLen = Math.hypot(sdx, sdz) || 1;
       const jitter = (Math.random() - 0.5) * cfg.aimJitter;
-      const aimAng = Math.atan2(bs.aimZ, bs.aimX) + jitter;
+      const aimAng = Math.atan2(sdz / sLen, sdx / sLen) + jitter;
       bs.aimX = Math.cos(aimAng);
       bs.aimZ = Math.sin(aimAng);
       bs.chargingShot = true;
-      bs.chargingFinesse = isWide;
+      bs.chargingFinesse = isAngled;
       bs.chargeTimer = 0;
-      // Close range: release fast before a defender pokes the ball away.
       bs.chargeTarget = distToOppGoal < 10.0 ? 0.16
         : distToOppGoal < 16.0 ? 0.24
         : Math.min(0.42, 0.14 + cfg.shotCharge * 0.28);
@@ -563,19 +620,19 @@ export class TacticalAI {
       if (d < nearestOppDist) { nearestOppDist = d; nearestOppX = opp.x; nearestOppZ = opp.z; }
     }
 
-    // Pas ancak baskı altındayken veya uzun süre sıkışınca düşünülür.
-    // (Eski kural: 1.2sn sürünce baskısız bile pas -> geriye pas döngüsü.)
-    const pressured = nearestOppDist < 3.4;
-    const stuckLong = bs.dribbleTimer > 1.6;
-    if ((pressured || stuckLong) && bs.dribbleTimer > cfg.dribbleHoldMin) {
-      const mateIdx = this._findBestOpenMate(physics, p, atkSign);
-      const mate = mateIdx >= 0 ? physics.players[mateIdx] : null;
-      const progress = mate ? (mate.x - p.x) * atkSign : -999;
-      const emergency = nearestOppDist < 1.7;
+    // Smart passing: pass under pressure, when stuck, or when a teammate makes a killer forward run
+    const pressured = nearestOppDist < 3.8;
+    const stuckLong = bs.dribbleTimer > 1.5;
+    const mateIdx = this._findBestOpenMate(physics, p, atkSign);
+    const mate = mateIdx >= 0 ? physics.players[mateIdx] : null;
+    const progress = mate ? (mate.x - p.x) * atkSign : -999;
+    const killerRun = mate !== null && progress > 4.5 && bs.dribbleTimer > cfg.dribbleHoldMin
+      && this._isPassLaneClear(physics, p.x, p.z, mate.x, mate.z, p.team, 1.35);
+
+    if ((pressured || stuckLong || killerRun) && bs.dribbleTimer > cfg.dribbleHoldMin) {
+      const emergency = nearestOppDist < 1.9;
       if (mate && progress < -0.5 && !emergency) {
-        // Sıkışınca çalım atma şansı (basan oyuncuyu geçme denemesi)
         if (Math.random() < cfg.skillChance) inp.skillPressed = true;
-        // En iyi seçenek geriye pas: topu geri verme, baskıdan kaçıp sür.
         const awayX = p.x - nearestOppX;
         const awayZ = p.z - nearestOppZ;
         const awayLen = Math.hypot(awayX, awayZ) || 1;
@@ -585,32 +642,38 @@ export class TacticalAI {
         bs.targetX = Math.max(-PITCH.HALF_W + 2, Math.min(PITCH.HALF_W - 2, p.x + (escX / escLen) * 5.0));
         bs.targetZ = Math.max(-PITCH.HALF_H + 2, Math.min(PITCH.HALF_H - 2, p.z + (escZ / escLen) * 5.0));
         bs.sprint = true;
-      } else if (mateIdx >= 0 && Math.random() < cfg.passChance) {
-        const dx = mate.x - p.x;
-        const dz = mate.z - p.z;
+      } else if (mate && Math.random() < cfg.passChance) {
+        const leadX = Math.max(-PITCH.HALF_W + 2.0, Math.min(PITCH.HALF_W - 2.0, mate.x + (mate.vx || 0) * 0.25));
+        const leadZ = Math.max(-PITCH.HALF_H + 2.0, Math.min(PITCH.HALF_H - 2.0, mate.z + (mate.vz || 0) * 0.25));
+        const dx = leadX - p.x;
+        const dz = leadZ - p.z;
         const len = Math.hypot(dx, dz) || 1;
 
-        if (this._isPassLaneClear(physics, {x: p.x, z: p.z}, {x: mate.x, z: mate.z})) {
+        if (this._isPassLaneClear(physics, p.x, p.z, leadX, leadZ, p.team, 1.35)) {
           bs.aimX = dx / len;
           bs.aimZ = dz / len;
-          if ((mate.x - p.x) * atkSign > 3.5) {
+          if (progress > 3.5) {
             inp.throughPressed = true;
           } else {
             inp.passPressed = true;
           }
+        } else if (len > 12.0 && progress > 2.0) {
+          bs.aimX = dx / len;
+          bs.aimZ = dz / len;
+          inp.loftThroughPressed = true;
         } else {
-          // Lane blocked: Loft over or drift +/-42 deg to evade
-          const escapeAngle = Math.random() < 0.5 ? 0.733 : -0.733; // 42 deg in rad
+          // Lane blocked: loft over or evade laterally
+          const escapeAngle = Math.random() < 0.5 ? 0.733 : -0.733;
           const currentAngle = Math.atan2(dz, dx);
           const escapedAngle = currentAngle + escapeAngle;
           bs.aimX = Math.cos(escapedAngle);
           bs.aimZ = Math.sin(escapedAngle);
-          
+
           if (Math.random() < 0.5) {
             inp.loftPressed = true;
           } else {
-            bs.targetX = p.x + bs.aimX * 4.0;
-            bs.targetZ = p.z + bs.aimZ * 4.0;
+            bs.targetX = Math.max(-PITCH.HALF_W + 2, Math.min(PITCH.HALF_W - 2, p.x + bs.aimX * 4.0));
+            bs.targetZ = Math.max(-PITCH.HALF_H + 2, Math.min(PITCH.HALF_H - 2, p.z + bs.aimZ * 4.0));
           }
         }
       }
@@ -629,56 +692,93 @@ export class TacticalAI {
     const predZ = Math.max(-PITCH.HALF_H + 1.5, Math.min(PITCH.HALF_H - 1.5, b.z + b.vz * 0.35));
 
     if (bs.role === 'GK') {
-      // High-IQ Keeper Logic
+      // High-IQ Pro-Clubs Goalkeeper: predictive shot diving, bisector angle-narrowing, safe sweeping
       const bVelMag = Math.hypot(b.vx, b.vz);
-      const towardsOwnGoal = (b.vx * atkSign) < -3.5 && bVelMag > 3.5;
-      
+      const towardsOwnGoal = (b.vx * atkSign) < -3.0 && bVelMag > 4.0;
+      const goalHalfW = PITCH.GOAL_HALF_W;
+
       if (towardsOwnGoal) {
-        // Predict intersection point (zHit) considering simple Y-curve approximation (via vx/vz ratios)
-        // Arrival time estimate: t = dist / speed
-        const distToGo = Math.abs(b.x - ownGoalX);
-        const tArrival = distToGo / Math.abs(b.vx);
-        const predictedZHits = b.z + b.vz * tArrival + (b.spinY * 0.1 * tArrival);
-        
-        // Sprint laterally to intersect zHit, clamped to goal width
-        bs.targetX = ownGoalX + atkSign * 1.5; 
-        bs.targetZ = Math.max(-4.0, Math.min(4.0, predictedZHits));
-        bs.sprint = true;
-        bs.pressHeld = true;
-        // Şut yaklaştıkça atla (yüksek şuta yukarı, yere doğru aşağı)
-        if (Math.abs(b.x - p.x) < 3.4 && Math.random() < this.config.diveChance) {
-          bs.input.divePressed = true;
-          bs.input.diveUp = Math.abs(predictedZHits) > 1.6;
-        }
-      } else if (b.carrierIndex !== -1) {
-        const carrier = physics.players[b.carrierIndex];
-        const distToCarrier = Math.hypot(carrier.x - p.x, carrier.z - p.z);
-        
-        // 1v1 Rush: yalnız kaleye çok yakınsa ve çizgiden fazla açılmadan
-        if (carrier.team !== p.team && distToCarrier < 5.5 && Math.abs(carrier.x - ownGoalX) < 9.0) {
-          bs.targetX = carrier.x;
-          bs.targetZ = carrier.z;
-          const rushLimitX = ownGoalX + atkSign * 4.5;
-          bs.targetX = atkSign > 0 ? Math.max(bs.targetX, rushLimitX) : Math.min(bs.targetX, rushLimitX);
+        // Exact arrival time to goal line with spin/curve awareness
+        const tArrival = (ownGoalX - b.x) / b.vx;
+        if (tArrival > 0 && tArrival < 2.2) {
+          const spin = b.spinY || 0;
+          const predictedZ = b.z + b.vz * tArrival + 0.5 * spin * 0.22 * tArrival * tArrival;
+          const predictedY = Math.max(0, (b.y || 0) + (b.vy || 0) * tArrival - 4.9 * tArrival * tArrival);
+          const aimedOnTarget = Math.abs(predictedZ) <= goalHalfW + 1.25;
+
+          bs.targetX = ownGoalX + atkSign * 1.15;
+          bs.targetZ = Math.max(-(goalHalfW - 0.35), Math.min(goalHalfW - 0.35, predictedZ));
           bs.sprint = true;
           bs.pressHeld = true;
+
+          // Timely dive for fast shots aimed inside the goal frame
+          const lateralReach = Math.abs(predictedZ - p.z);
+          if (aimedOnTarget && (tArrival < 0.42 || Math.abs(b.x - p.x) < 4.0) && lateralReach > 0.65) {
+            const diveProb = Math.min(0.96, this.config.diveChance + (bVelMag > 16.0 ? 0.15 : 0));
+            if (Math.random() < diveProb) {
+              bs.input.divePressed = true;
+              bs.input.diveUp = predictedY > 1.05 || lateralReach > 1.75;
+            }
+          }
+          bs.aimX = atkSign;
+          bs.aimZ = 0;
+          return;
+        }
+      }
+
+      if (b.carrierIndex !== -1) {
+        const carrier = physics.players[b.carrierIndex];
+        const cx = carrier.x;
+        const cz = carrier.z;
+        const dxGoal = cx - ownGoalX;
+        const distGoalToCarrier = Math.hypot(dxGoal, cz) || 1;
+
+        if (carrier.team !== p.team) {
+          // Check if attacker broke through 1v1 (no defender goal-side of carrier)
+          let defenderBetween = false;
+          for (let i = 0; i < 6; i++) {
+            const tm = physics.players[i];
+            if (!tm.active || tm.team !== p.team || tm.isGK || i === p.index) continue;
+            const tmDistGoal = Math.abs(tm.x - ownGoalX);
+            if (tmDistGoal < Math.abs(dxGoal) + 1.2 && Math.abs(tm.z - cz) < 5.0) {
+              defenderBetween = true;
+              break;
+            }
+          }
+
+          const is1v1 = !defenderBetween && Math.abs(dxGoal) < 16.0;
+          const distToCarrier = Math.hypot(cx - p.x, cz - p.z);
+
+          if (is1v1 && distToCarrier < 5.2 && Math.abs(dxGoal) < 8.5) {
+            // Smothering 1v1 rush along bisector, never leaving far post wide open
+            const stepOut = Math.min(5.8, Math.max(1.8, distGoalToCarrier * 0.55));
+            const dirX = dxGoal / distGoalToCarrier;
+            const dirZ = cz / distGoalToCarrier;
+            bs.targetX = ownGoalX + dirX * stepOut;
+            bs.targetZ = Math.max(-(goalHalfW - 0.85), Math.min(goalHalfW - 0.85, dirZ * stepOut));
+            bs.sprint = true;
+            bs.pressHeld = true;
+          } else {
+            // Bisector angle-narrowing arc: step out further on 1v1s, protect far post
+            const frac = is1v1 ? 0.34 : (Math.abs(dxGoal) < 16.0 ? 0.28 : 0.18);
+            const maxOff = is1v1 ? 6.2 : (Math.abs(dxGoal) < 16.0 ? 5.2 : 3.8);
+            const stepOut = Math.min(maxOff, Math.max(1.2, distGoalToCarrier * frac));
+            const dirX = dxGoal / distGoalToCarrier;
+            const dirZ = cz / distGoalToCarrier;
+            bs.targetX = ownGoalX + dirX * stepOut;
+            bs.targetZ = Math.max(-(goalHalfW - 0.9), Math.min(goalHalfW - 0.9, dirZ * stepOut));
+            bs.sprint = Math.hypot(bs.targetX - p.x, bs.targetZ - p.z) > 2.0;
+            bs.pressHeld = false;
+          }
         } else {
-          // Angle-bisector Arc Positioning (çizgiden en fazla 5.5-7m açılır)
-          const bisectX = (b.x + ownGoalX) * 0.5;
-          const bisectZ = b.z * 0.4;
-          const maxOff = Math.abs(b.x - ownGoalX) < 16 ? 7.0 : 5.5;
-          const limX = ownGoalX + atkSign * maxOff;
-          const innerX = ownGoalX + atkSign * 1.2;
-          bs.targetX = atkSign > 0
-            ? Math.min(Math.max(bisectX, innerX), limX)
-            : Math.max(Math.min(bisectX, innerX), limX);
-          bs.targetZ = Math.max(-3.1, Math.min(3.1, bisectZ));
-          bs.sprint = Math.hypot(bs.targetX - p.x, bs.targetZ - p.z) > 2.2;
+          // Own team has ball: stay available as a safe sweeper-keeper outlet
+          bs.targetX = ownGoalX + atkSign * 3.2;
+          bs.targetZ = Math.max(-2.6, Math.min(2.6, cz * 0.25));
+          bs.sprint = false;
           bs.pressHeld = false;
         }
-      } else if (b.carrierIndex === -1 && Math.abs(b.x - ownGoalX) < 14.0) {
-        // Boş top (kimse sahip değilken): çıkıp al ve uzaklaştır.
-        // Takım arkadaşı veya rakip topa daha yakınsa çizgide kal.
+      } else if (Math.abs(b.x - ownGoalX) < 14.0) {
+        // Loose ball near box: claim only if GK arrives clearly first
         const myD = Math.hypot(predX - p.x, predZ - p.z);
         let canClaim = true;
         for (let i = 0; i < 6; i++) {
@@ -694,15 +794,14 @@ export class TacticalAI {
           bs.sprint = true;
           bs.pressHeld = false;
         } else {
-          bs.targetX = ownGoalX + atkSign * 2.4;
-          bs.targetZ = Math.max(-3.1, Math.min(3.1, b.z * 0.35));
-          bs.sprint = Math.hypot(bs.targetX - p.x, bs.targetZ - p.z) > 2.2;
+          bs.targetX = ownGoalX + atkSign * 2.2;
+          bs.targetZ = Math.max(-(goalHalfW - 0.9), Math.min(goalHalfW - 0.9, b.z * 0.35));
+          bs.sprint = Math.hypot(bs.targetX - p.x, bs.targetZ - p.z) > 2.0;
           bs.pressHeld = false;
         }
       } else {
-        // Default sweep
         bs.targetX = ownGoalX + atkSign * 2.4;
-        bs.targetZ = Math.max(-3.1, Math.min(3.1, b.z * 0.35));
+        bs.targetZ = Math.max(-(goalHalfW - 0.9), Math.min(goalHalfW - 0.9, b.z * 0.35));
         bs.sprint = Math.hypot(bs.targetX - p.x, bs.targetZ - p.z) > 2.2;
         bs.pressHeld = false;
       }
@@ -712,59 +811,112 @@ export class TacticalAI {
     }
 
     if (teamHasBall) {
-      // Off-the-ball PES attacking movement with hysteresis wings to prevent zig-zagging
+      // Real 3v3 spacing & intelligent diagonal/back-post off-ball runs
       bs.pressHeld = false;
       const carrier = physics.players[b.carrierIndex];
-      
-      // Wing Channels defined by Z boundaries to stop micro-oscillations
-      const channelWidth = 4.0;
-      const preferredZ = bs.role === 'STRIKER' ? (carrier.z > 0 ? -7.5 : 7.5) : (p.z >= 0 ? 8.5 : -8.5);
-      
-      // Apply Hysteresis: Only shift Z if we deviate significantly from the target channel
-      if (Math.abs(p.z - preferredZ) > channelWidth) {
-        bs.targetZ = preferredZ;
+      const carrierProg = carrier.x * atkSign;
+      const carrierIsGK = carrier.aiRole === 'GK' || carrier.isGK;
+
+      // Determine open flank (fewer/further opponents) when carrier is central
+      let negOppCount = 0;
+      let posOppCount = 0;
+      for (let i = 0; i < 6; i++) {
+        const op = physics.players[i];
+        if (!op.active || op.team === p.team || op.isGK) continue;
+        if (op.z < 0) negOppCount++; else posOppCount++;
+      }
+      const openSide = negOppCount <= posOppCount ? -1 : 1;
+      const oppCarrierSide = Math.abs(carrier.z) > 2.5 ? (carrier.z > 0 ? -1 : 1) : openSide;
+
+      if (bs.role === 'STRIKER') {
+        // Diagonal / back-post run into space ahead of carrier for through-balls or crosses
+        let tx = carrier.x + atkSign * 11.0;
+        if (carrierIsGK) tx = atkSign > 0 ? Math.max(tx, 5.5) : Math.min(tx, -5.5);
+        // Cap near back-post / box edge so we don't run off the pitch
+        const maxAtkX = oppGoalX - atkSign * 4.5;
+        tx = atkSign > 0 ? Math.min(tx, maxAtkX) : Math.max(tx, maxAtkX);
+        bs.targetX = Math.max(-PITCH.HALF_W + 3.5, Math.min(PITCH.HALF_W - 3.5, tx));
+
+        // Back-post / opposite-channel run when carrier is wide or in final third
+        const runZ = carrierProg > 8.0
+          ? oppCarrierSide * (PITCH.GOAL_HALF_W + 1.4)
+          : oppCarrierSide * 7.2;
+        if (Math.abs(p.z - runZ) > 3.2) {
+          bs.targetZ = runZ;
+        } else {
+          bs.targetZ = p.z * 0.7 + runZ * 0.3;
+        }
+        bs.sprint = Math.hypot(bs.targetX - p.x, bs.targetZ - p.z) > 3.8;
       } else {
-        bs.targetZ = p.z; // Maintain current approximate lateral line
+        // PIVOT: build-up triangle in own half, late cutback / opposite-channel support in final third
+        const pivotSide = -oppCarrierSide;
+        if (carrierProg > 11.0) {
+          // Edge-of-box cutback / far-post trailer
+          const tx = carrier.x + atkSign * 4.5;
+          bs.targetX = Math.max(-PITCH.HALF_W + 4.0, Math.min(PITCH.HALF_W - 4.0, tx));
+          bs.targetZ = oppCarrierSide * 5.8;
+          bs.sprint = Math.hypot(bs.targetX - p.x, bs.targetZ - p.z) > 4.5;
+        } else if (carrierProg > 1.0 || carrierIsGK) {
+          // Midfield support triangle opposite to striker
+          const tx = carrier.x + atkSign * 3.5;
+          bs.targetX = Math.max(-PITCH.HALF_W + 4.0, Math.min(PITCH.HALF_W - 4.0, tx));
+          bs.targetZ = pivotSide * 7.0;
+          bs.sprint = Math.hypot(bs.targetX - p.x, bs.targetZ - p.z) > 5.5;
+        } else {
+          // Own half: safe wide outlet
+          const tx = carrier.x - atkSign * 3.0;
+          bs.targetX = Math.max(-PITCH.HALF_W + 5.5, Math.min(PITCH.HALF_W - 5.5, tx));
+          bs.targetZ = pivotSide * 7.5;
+          bs.sprint = false;
+        }
       }
 
-      // Takım hücumdayken herkes ileri geçsin: duruma göre pivot da atağa katılır
-      const carrierProg = carrier.x * atkSign; // >0 rakip yarı saha
-      const carrierIsGK = carrier.aiRole === 'GK' || carrier.isGK;
-      if (bs.role === 'STRIKER') {
-        let tx = carrier.x + atkSign * 11.5;
-        if (carrierIsGK) tx = atkSign > 0 ? Math.max(tx, atkSign * 6) : Math.min(tx, atkSign * 6);
-        bs.targetX = Math.max(-PITCH.HALF_W + 4, Math.min(PITCH.HALF_W - 4, tx));
-        bs.sprint = Math.hypot(bs.targetX - p.x, bs.targetZ - p.z) > 4.0;
-      } else if (carrierProg > 12.0) {
-        // Final third: pivot da ceza sahası çevresine girsin, ters kanalda olsun
-        bs.targetX = Math.max(-PITCH.HALF_W + 4, Math.min(PITCH.HALF_W - 4, carrier.x + atkSign * 6.0));
-        bs.targetZ = carrier.z > 0 ? -6.5 : 6.5;
-        bs.sprint = Math.hypot(bs.targetX - p.x, bs.targetZ - p.z) > 5.0;
-      } else if (carrierProg > 2.0 || carrierIsGK) {
-        // Rakip yarı saha / kaleciden çıkış: pivot taşıyıcının yanında-ilerisinde
-        bs.targetX = Math.max(-PITCH.HALF_W + 4, Math.min(PITCH.HALF_W - 4, carrier.x + atkSign * 2.5));
-        bs.sprint = Math.hypot(bs.targetX - p.x, bs.targetZ - p.z) > 6.0;
-      } else {
-        // Kendi yarı saha: pivot geride destekte
-        bs.targetX = Math.max(-PITCH.HALF_W + 6, Math.min(PITCH.HALF_W - 6, carrier.x - atkSign * 4.5));
-        bs.sprint = false;
+      // Anti-clump separation from carrier
+      const cdx = bs.targetX - carrier.x;
+      const cdz = bs.targetZ - carrier.z;
+      const cDist = Math.hypot(cdx, cdz);
+      if (cDist < 4.8) {
+        bs.targetZ = Math.max(-PITCH.HALF_H + 2.5, Math.min(PITCH.HALF_H - 2.5, bs.targetZ + oppCarrierSide * 3.5));
       }
+
       bs.aimX = atkSign;
       bs.aimZ = 0;
       return;
     }
 
-    // Loose ball or Opponent has ball -> Press / Intercept / Cover
+    // Loose ball or Opponent has ball -> Coordinated Pressing (STRIKER) + Lane/Goal-Side Cover (PIVOT)
     const distToBall = Math.hypot(b.x - p.x, b.z - p.z);
-    if (bs.role === 'STRIKER' || p.chaseBallTimer > 0 || (teamPressActive && distToBall < 14)) {
-      bs.targetX = predX;
-      bs.targetZ = predZ;
-      bs.sprint = distToBall > 3.2;
-      bs.pressHeld = distToBall < 3.6;
-      // Akıllı kayma: topa yakınken ve şans uygunsa kayarak almaya git (kendi sahanda temkinli)
+    const oppCarrier = b.carrierIndex >= 0 && physics.players[b.carrierIndex].team !== p.team
+      ? physics.players[b.carrierIndex]
+      : null;
+    const distToOppCarrier = oppCarrier ? Math.hypot(oppCarrier.x - p.x, oppCarrier.z - p.z) : 1e9;
+
+    const isPresser = bs.role === 'STRIKER' || p.chaseBallTimer > 0 || (teamPressActive && distToBall < 13.0);
+
+    // Realistic slide tackle when pressing the ball carrier
+    if (isPresser && oppCarrier && distToOppCarrier < 4.2 && distToOppCarrier > 1.2 && p.slideCooldown <= 0 && p.slideTimer <= 0 && p.stunTimer <= 0) {
+      const inOwnBox = Math.abs(p.x) > PITCH.HALF_W - 9.5 && Math.abs(p.z) < 9.5 && (p.x * (p.team === MATCH.TEAM_BLUE ? -1 : 1) > 0);
+      const aggressive = distToOppCarrier < 2.2 || !inOwnBox;
+      let slideP = this.config.slideChance * (distToOppCarrier < 2.0 ? 2.1
+        : distToOppCarrier < 3.0 ? 1.5
+        : 1.0);
+      if (p.chaseBallTimer > 0 || teamPressActive) slideP *= 1.3;
+      if (aggressive && Math.random() < slideP) {
+        bs.input.slidePressed = true;
+      }
+    }
+
+    if (isPresser) {
+      // Close down on goal-side angle so the attacker cannot easily cut inside
+      const goalSideX = oppCarrier ? oppCarrier.x - atkSign * 0.7 : predX;
+      const goalSideZ = oppCarrier ? oppCarrier.z * 0.94 : predZ;
+      bs.targetX = Math.max(-PITCH.HALF_W + 1.5, Math.min(PITCH.HALF_W - 1.5, goalSideX));
+      bs.targetZ = Math.max(-PITCH.HALF_H + 1.5, Math.min(PITCH.HALF_H - 1.5, goalSideZ));
+      bs.sprint = distToBall > 3.0;
+      bs.pressHeld = distToBall < 3.8;
       if (distToBall < 1.7 && p.slideCooldown <= 0 && p.slideTimer <= 0 && Math.random() < this.config.slideChance) {
         const inOwnBox = Math.abs(p.x) > PITCH.HALF_W - 9.5 && Math.abs(p.z) < 9.5 && (p.x * (p.team === MATCH.TEAM_BLUE ? -1 : 1) > 0);
-        if (!inOwnBox || distToBall < 1.1) bs.input.shootJustPressed = true;
+        if (!inOwnBox || distToBall < 1.1) bs.input.slidePressed = true;
       }
       const dx = b.x - p.x;
       const dz = b.z - p.z;
@@ -772,11 +924,33 @@ export class TacticalAI {
       bs.aimX = dx / len;
       bs.aimZ = dz / len;
     } else {
-      // PIVOT stays goal-side between ball and own goal
-      bs.targetX = (b.x + ownGoalX) * 0.5;
-      bs.targetZ = b.z * 0.65;
-      bs.sprint = Math.hypot(bs.targetX - p.x, bs.targetZ - p.z) > 4.5;
-      bs.pressHeld = distToBall < 2.2;
+      // PIVOT: cover the most dangerous opponent passing lane + stay goal-side
+      let dangerX = (b.x + ownGoalX) * 0.5;
+      let dangerZ = b.z * 0.55;
+      if (oppCarrier) {
+        let bestThreat = -1e9;
+        let threatOpp = null;
+        for (let i = 0; i < 6; i++) {
+          const op = physics.players[i];
+          if (!op.active || op.team === p.team || op.isGK || i === oppCarrier.index) continue;
+          const threat = -Math.abs(op.x - ownGoalX) + (Math.hypot(op.x - oppCarrier.x, op.z - oppCarrier.z) < 22 ? 4.0 : 0);
+          if (threat > bestThreat) {
+            bestThreat = threat;
+            threatOpp = op;
+          }
+        }
+        if (threatOpp) {
+          // Sit in the passing lane between carrier and dangerous runner, shaded toward own goal
+          const laneX = oppCarrier.x * 0.35 + threatOpp.x * 0.45 + ownGoalX * 0.20;
+          const laneZ = oppCarrier.z * 0.35 + threatOpp.z * 0.55;
+          dangerX = Math.max(-PITCH.HALF_W + 3.0, Math.min(PITCH.HALF_W - 3.0, laneX));
+          dangerZ = Math.max(-PITCH.HALF_H + 2.0, Math.min(PITCH.HALF_H - 2.0, laneZ));
+        }
+      }
+      bs.targetX = dangerX;
+      bs.targetZ = dangerZ;
+      bs.sprint = Math.hypot(bs.targetX - p.x, bs.targetZ - p.z) > 4.0;
+      bs.pressHeld = distToBall < 2.4;
       bs.aimX = atkSign;
       bs.aimZ = 0;
     }
@@ -813,30 +987,28 @@ export class TacticalAI {
     return bestIdx;
   }
 
-  _isPassLaneClear(physics, startPos, endPos, threshold = 1.35) {
-    const dx = endPos.x - startPos.x;
-    const dz = endPos.z - startPos.z;
+  _isPassLaneClear(physics, sx, sz, ex, ez, passerTeam, threshold = 1.35) {
+    const dx = ex - sx;
+    const dz = ez - sz;
     const length = Math.hypot(dx, dz);
     if (length < 0.1) return true;
     const ux = dx / length;
     const uz = dz / length;
+    const threshSq = threshold * threshold;
 
     for (let i = 0; i < 6; i++) {
       const p = physics.players[i];
-      if (!p.active) continue;
-      if (p.x === startPos.x && p.z === startPos.z) continue; // Skip passer
-      if (p.x === endPos.x && p.z === endPos.z) continue; // Skip receiver
+      if (!p.active || p.team === passerTeam) continue;
 
-      // Projection of vector (p - start) onto unit pass vector (u)
-      const px = p.x - startPos.x;
-      const pz = p.z - startPos.z;
+      const px = p.x - sx;
+      const pz = p.z - sz;
       const projection = px * ux + pz * uz;
 
-      if (projection > 0 && projection < length) {
-        const closestX = startPos.x + ux * projection;
-        const closestZ = startPos.z + uz * projection;
-        const distSq = (p.x - closestX)**2 + (p.z - closestZ)**2;
-        if (distSq < threshold * threshold) return false;
+      if (projection > 0.3 && projection < length - 0.3) {
+        const closestX = sx + ux * projection;
+        const closestZ = sz + uz * projection;
+        const distSq = (p.x - closestX) * (p.x - closestX) + (p.z - closestZ) * (p.z - closestZ);
+        if (distSq < threshSq) return false;
       }
     }
     return true;

@@ -192,6 +192,10 @@ const hud = new HUD({
     game?.shootFk?.();
   },
 
+  onFkStyleChange(style) {
+    game?._setFkStyle?.(style);
+  },
+
   onSelfSlot(team, slot) {
     netClient?.setSlot(team, slot);
   },

@@ -311,12 +311,15 @@ export class NetClient {
   }
 
   sendInput(input) {
-    if (!this.connected || !this.room) return;
+    if (!this.connected || !this.room || !this.ws) return;
+    // Mobil/yavaş bağlantıda kuyruk birikmesini (donma hissi) önle
+    if (this.ws.bufferedAmount > 8192) return;
     this._send({ type: 'input', input });
   }
 
   sendSnapshot(snapshot) {
-    if (!this.connected || !this.room) return;
+    if (!this.connected || !this.room || !this.ws) return;
+    if (this.ws.bufferedAmount > 16384) return;
     this._send(snapshot);
   }
 

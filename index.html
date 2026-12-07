@@ -56,6 +56,11 @@
         </div>
       </div>
 
+      <!-- Duran Top 10 sn Otomatik Aksiyon Çizgisi -->
+      <div id="setPieceTimerBar" class="sp-timer-bar hidden" aria-hidden="true">
+        <div id="setPieceTimerFill" class="sp-timer-fill"></div>
+      </div>
+
       <div id="hudActions" class="hud-actions">
         <button id="btnCamera" class="hud-icon-btn" type="button" title="Kamera Modu (C)">
           <span>📷</span><span class="btn-label" id="btnCameraLabel">Yayın</span>
@@ -443,6 +448,15 @@
         <button id="btnSwapAccept" type="button" class="btn-accent" style="flex:1">✓ Kabul Et</button>
       </div>
     </div>
+  </div>
+
+  <!-- Frikik/Penaltı şut tarzı seçici (alt orta) -->
+  <div id="fkStyleBar" class="fk-style-bar hidden">
+    <button class="fk-style-btn active" type="button" data-fk-style="normal">⚽ Normal</button>
+    <button class="fk-style-btn" type="button" data-fk-style="power">⚡ Sert</button>
+    <button class="fk-style-btn" type="button" data-fk-style="curve_l">↩️ Plase Sol</button>
+    <button class="fk-style-btn" type="button" data-fk-style="curve_r">↪️ Plase Sağ</button>
+    <button class="fk-style-btn" type="button" data-fk-style="chip">🎈 Aşırtma</button>
   </div>
 
   <!-- Frikik güç çubuğu (sağda, sürükleyerek güç ayarı) -->
