@@ -534,14 +534,14 @@ export class Controls {
 
     d.btnCam?.addEventListener('pointerdown', (ev) => {
       ev.preventDefault();
-      unlockAudio();
       this.onCameraToggle?.();
+      unlockAudio();
     }, { passive: false });
 
     d.btnSettings?.addEventListener('pointerdown', (ev) => {
       ev.preventDefault();
-      unlockAudio();
       this.onSettingsToggle?.();
+      unlockAudio();
     }, { passive: false });
   }
 

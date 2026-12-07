@@ -57,7 +57,11 @@ export function unlockAudio() {
   if (!ctx) initAudio();
   if (!ctx) return Promise.resolve();
   if (ctx.state === 'suspended') {
-    return ctx.resume().catch(() => {});
+    try {
+      return Promise.resolve(ctx.resume()).catch(() => {});
+    } catch {
+      return Promise.resolve();
+    }
   }
   return Promise.resolve();
 }
@@ -406,7 +410,7 @@ export const Sfx = {
     if (!ctx) initAudio();
     if (!ctx || isMuted || globalVolume <= 0.001) return;
     if (ctx.state === 'suspended') {
-      ctx.resume().then(() => {
+      Promise.resolve(ctx.resume()).then(() => {
         if (!isMuted) {
           playTone({ duration: 0.045, type: 'sine', freqStart: 1350, freqEnd: 620, peakGain: 0.14 });
         }

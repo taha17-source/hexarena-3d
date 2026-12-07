@@ -2,6 +2,7 @@ import { Sfx, setMute, setVolume, unlockAudio } from '../systems/Sfx.js';
 import {
   initViewport,
   toggleFullscreen,
+  enterFullscreen,
   isFullscreen,
   canUseFullscreenApi,
   isIOS,
@@ -23,6 +24,7 @@ const DEFAULT_PREFS = {
   theme: 'champions',
   touchMode: 'auto',
   cameraMode: 'broadcast',
+  autoFullscreen: 'on',
   volume: 0.85,
   muted: false,
 };
@@ -116,7 +118,6 @@ export class HUD {
       drillPanel: $('drillPanel'),
       drillSteps: $('drillSteps'),
       desktopBlock: $('desktopBlock'),
-      radar: $('radar'),
 
       toastArea: $('toastArea'),
       countdownOverlay: $('countdownOverlay'),
@@ -206,6 +207,7 @@ export class HUD {
       btnCloseSettings: $('btnCloseSettings'),
       setQuality: $('setQuality'),
       setTouchMode: $('setTouchMode'),
+      setAutoFullscreen: $('setAutoFullscreen'),
       setCameraMode: $('setCameraMode'),
       setVolumeSlider: $('setVolumeSlider'),
       setVolumePct: $('setVolumePct'),
@@ -231,6 +233,7 @@ export class HUD {
 
     this._syncSegGroup(e.setQuality, this.prefs.quality);
     this._syncSegGroup(e.setTouchMode, this.prefs.touchMode);
+    this._syncSegGroup(e.setAutoFullscreen, this.prefs.autoFullscreen || 'on');
     this._syncSegGroup(e.setCameraMode, this.prefs.cameraMode);
 
     this._syncAudioDom();
@@ -286,6 +289,9 @@ export class HUD {
     } else if (key === 'touchMode') {
       this._syncSegGroup(this._el.setTouchMode, value);
       this.handlers.onTouchModeChange?.(value);
+    } else if (key === 'autoFullscreen') {
+      this._syncSegGroup(this._el.setAutoFullscreen, value);
+      if (value !== 'off') this._armAutoFullscreen();
     } else if (key === 'cameraMode') {
       this._syncSegGroup(this._el.setCameraMode, value);
       this._syncCameraLabel();
@@ -326,6 +332,7 @@ export class HUD {
     bindSeg(e.selRoomVisibility);
     bindSeg(e.setQuality);
     bindSeg(e.setTouchMode);
+    bindSeg(e.setAutoFullscreen);
     bindSeg(e.setCameraMode);
 
     // Auth tabs & form
@@ -462,9 +469,10 @@ export class HUD {
     });
 
     e.btnSettings?.addEventListener('click', () => {
+      // Önce aç/kapat, ses sonra (ilk basışta ses hatası ayarları kilitlemesin)
+      this.toggleSettings();
       unlockAudio();
       Sfx.click();
-      this.toggleSettings();
     });
 
     e.btnCloseSettings?.addEventListener('click', () => {
@@ -599,8 +607,28 @@ export class HUD {
       }
     };
     window.addEventListener('keydown', this._onFullscreenKey);
+    this._armAutoFullscreen();
 
     this._syncFullscreenState();
+  }
+
+  _armAutoFullscreen() {
+    // İlk dokunuşta otomatik tam ekran + yatay kilit denemesi (tarayıcı jest ister)
+    if (this._autoFsArmed) return;
+    if (this.prefs.autoFullscreen === 'off') return;
+    if (!canUseFullscreenApi() || isStandalone()) return;
+    this._autoFsArmed = true;
+    const kick = () => {
+      window.removeEventListener('pointerdown', kick, true);
+      this._autoFsArmed = false;
+      if (this.prefs.autoFullscreen === 'off' || isFullscreen()) return;
+      Promise.resolve(enterFullscreen()).then(
+        () => this._syncFullscreenState(),
+        () => this._syncFullscreenState()
+      );
+    };
+    this._autoFsKick = kick;
+    window.addEventListener('pointerdown', kick, true);
   }
 
   _syncFullscreenState() {
@@ -648,52 +676,6 @@ export class HUD {
     if (this._el.drillPanel.classList.contains('hidden')) {
       this._el.drillPanel.classList.remove('hidden');
     }
-  }
-
-  drawRadar(players, ball, humanIndex) {
-    const cv = this._el.radar;
-    if (!cv || !players || !ball) return;
-    if (!this._radarCtx) this._radarCtx = cv.getContext('2d');
-    const ctx = this._radarCtx;
-    if (!ctx) return;
-    const W = cv.width;
-    const H = cv.height;
-    ctx.fillStyle = 'rgba(10, 32, 18, 0.92)';
-    ctx.fillRect(0, 0, W, H);
-    ctx.strokeStyle = 'rgba(255,255,255,0.35)';
-    ctx.lineWidth = 1;
-    ctx.strokeRect(4.5, 4.5, W - 9, H - 9);
-    ctx.beginPath();
-    ctx.moveTo(W / 2, 5);
-    ctx.lineTo(W / 2, H - 5);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(W / 2, H / 2, 9, 0, Math.PI * 2);
-    ctx.stroke();
-    const mx = (x) => 5 + ((x + 30) / 60) * (W - 10);
-    const mz = (z) => 5 + ((19 - z) / 38) * (H - 10);
-    for (let i = 0; i < players.length; i++) {
-      const p = players[i];
-      if (!p.active) continue;
-      const px = mx(p.x);
-      const py = mz(p.z);
-      ctx.fillStyle = p.isGK ? '#facc15' : (p.team === 'blue' ? '#38bdf8' : '#fb7185');
-      ctx.beginPath();
-      ctx.arc(px, py, i === humanIndex ? 3.4 : 2.8, 0, Math.PI * 2);
-      ctx.fill();
-      if (i === humanIndex) {
-        const pulse = 5 + Math.sin(performance.now() * 0.008) * 1.2;
-        ctx.strokeStyle = '#facc15';
-        ctx.lineWidth = 1.6;
-        ctx.beginPath();
-        ctx.arc(px, py, pulse, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-    }
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.arc(mx(ball.x), mz(ball.z), 2.2, 0, Math.PI * 2);
-    ctx.fill();
   }
 
   showDesktopBlockIfNeeded() {

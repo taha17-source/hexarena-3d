@@ -1049,7 +1049,6 @@ export class Game {
       this._perfObj.pingMs = this.netClient && this.netClient.connected ? this.netClient.pingMs : null;
       this._perfObj.renderScale = this.renderScale.current;
       this.hud.updatePerf?.(this._perfObj);
-      this.hud.drawRadar?.(this.physics.players, this.physics.ball, this.humanIndex);
 
       this._syncClockHud(false);
 
