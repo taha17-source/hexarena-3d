@@ -128,8 +128,9 @@ const TURF_FRAG = /* glsl */ `
     float lineHalfWidth = 0.075;
     float mark = 0.0;
 
-    // Touchlines and goal lines.
-    mark = max(mark, aaStroke(pitchDist, lineHalfWidth));
+    // Touchlines and goal lines (kalın + tam opak: taç/korner sınırı net görünsün)
+    float boundaryMark = aaStroke(pitchDist, 0.13);
+    mark = max(mark, boundaryMark);
 
     // Halfway line.
     mark = max(mark, aaStroke(p.x, lineHalfWidth) * step(abs(p.y), uPitchHalf.y + 0.02));
@@ -162,6 +163,7 @@ const TURF_FRAG = /* glsl */ `
     mark = max(mark, cornerArc);
 
     col = mix(col, uLineColor, clamp(mark, 0.0, 1.0) * 0.94);
+    col = mix(col, uLineColor, clamp(boundaryMark, 0.0, 1.0));
 
     /* ------------------------------------------------------------------ */
     /* 4. Centre hex-crest (badge, double ring, core and six neon ticks).  */

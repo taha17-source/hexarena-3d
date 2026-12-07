@@ -1679,7 +1679,7 @@ export class PhysicsWorld {
     if (b.carrierIndex !== -1) return;
 
     // Side line: throw-in
-    if (Math.abs(b.z) > PITCH.HALF_H + b.r * 0.5) {
+    if (Math.abs(b.z) > PITCH.HALF_H + b.r) {
       let recvTeam = b.x > 0 ? MATCH.TEAM_RED : MATCH.TEAM_BLUE;
       if (this.lastTouchIndex >= 0) {
         const lastTeam = this.players[this.lastTouchIndex].team;
@@ -1694,7 +1694,7 @@ export class PhysicsWorld {
 
     // End line (outside goal band): goal kick or corner
     const inBand = Math.abs(b.z) < PITCH.GOAL_HALF_W - 0.05;
-    if (!inBand && Math.abs(b.x) > PITCH.HALF_W + b.r * 0.5) {
+    if (!inBand && Math.abs(b.x) > PITCH.HALF_W + b.r) {
       const gx = b.x > 0 ? 1 : -1;
       const attacking = gx > 0 ? MATCH.TEAM_BLUE : MATCH.TEAM_RED;
       const defending = gx > 0 ? MATCH.TEAM_RED : MATCH.TEAM_BLUE;
@@ -1732,8 +1732,8 @@ export class PhysicsWorld {
     if (Math.abs(b.z) >= PITCH.GOAL_HALF_W - 0.05) return;
 
     // Only judge the frame where the ball actually crosses the goal line
-    const rightLine = PITCH.HALF_W + b.r * 0.45;
-    const leftLine = -PITCH.HALF_W - b.r * 0.45;
+    const rightLine = PITCH.HALF_W + b.r;
+    const leftLine = -PITCH.HALF_W - b.r;
     let scoringTeam = '';
     let lineX = 0;
     if (b.x > rightLine && b.prevX <= rightLine) {
