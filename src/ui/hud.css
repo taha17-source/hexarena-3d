@@ -667,7 +667,8 @@ body.is-fullscreen .fullscreen-global-btn {
 .team-red-card { border-top: 3px solid var(--red-bright); }
 .rtc-head { font-size: 12px; font-weight: 800; margin-bottom: 8px; }
 .rtc-slots { display: flex; flex-direction: column; gap: 6px; }
-.rtc-slot { padding: 7px 10px; border-radius: 8px; background: rgba(30, 41, 59, 0.75); font-size: 12px; }
+.rtc-slot { padding: 7px 10px; border-radius: 8px; background: rgba(30, 41, 59, 0.75); font-size: 12px; width: 100%; text-align: left; font-family: inherit; color: inherit; cursor: pointer; }
+.rtc-slot.selected { outline: 2px solid var(--gold); }
 .rtc-slot.bot { opacity: 0.62; font-style: italic; }
 .room-lobby-footer { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
 .room-bot-notice { font-size: 12px; color: var(--text-muted); }
@@ -926,6 +927,32 @@ html, body { overscroll-behavior: none; }
   color: #fde68a;
 }
 
+
+/* Frikik şut butonu: skorboardun hemen altı, parlak ama küçük */
+.fk-shoot-btn {
+  position: fixed;
+  top: calc(env(safe-area-inset-top) + 60px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.65);
+  background: radial-gradient(circle at 35% 30%, #fca5a5, #dc2626 72%);
+  color: #fff;
+  font-size: 28px;
+  line-height: 1;
+  z-index: 46;
+  box-shadow: 0 6px 18px rgba(220, 38, 38, 0.55);
+  cursor: pointer;
+}
+.fk-shoot-btn:active { transform: translateX(-50%) scale(0.93); }
+/* Nişan ekranında çubuk alanı kapalı, diğer tuşlar gizli (sadece şut + güç) */
+.mobile-controls.fk-aiming #mcLeftZone { pointer-events: none; }
+.mobile-controls.fk-aiming .mc-btn-pass,
+.mobile-controls.fk-aiming .mc-btn-through,
+.mobile-controls.fk-aiming .mc-btn-sprint,
+.mobile-controls.fk-aiming #mcTopPills { display: none; }
 
 @media (max-width: 780px) {
   .lobby-main-grid { grid-template-columns: 1fr; }

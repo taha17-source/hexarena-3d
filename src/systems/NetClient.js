@@ -4,7 +4,7 @@
 const TOKEN_KEY = 'hexarena_auth_token_v1';
 
 export class NetClient {
-  constructor({ onRoomList, onRoomState, onMatchStart, onRemoteInput, onSnapshot, onError, onPing } = {}) {
+  constructor({ onRoomList, onRoomState, onMatchStart, onRemoteInput, onSnapshot, onError, onPing, onSwapRequest, onSwapDeclined } = {}) {
     this.ws = null;
     this.connected = false;
     this.selfId = null;
@@ -18,6 +18,8 @@ export class NetClient {
     this.onSnapshot = onSnapshot || null;
     this.onError = onError || null;
     this.onPing = onPing || null;
+    this.onSwapRequest = onSwapRequest || null;
+    this.onSwapDeclined = onSwapDeclined || null;
 
     this._pingTimer = null;
     this._connectPromise = null;
@@ -213,6 +215,12 @@ export class NetClient {
       case 'snapshot':
         this.onSnapshot?.(msg);
         break;
+      case 'swap_request':
+        this.onSwapRequest?.(msg);
+        break;
+      case 'swap_declined':
+        this.onSwapDeclined?.(msg);
+        break;
       case 'error':
         this.onError?.(msg.message || 'Sunucu hatası');
         break;
@@ -271,6 +279,22 @@ export class NetClient {
 
   switchTeam() {
     this._send({ type: 'switch_team' });
+  }
+
+  setSlot(team, slot) {
+    this._send({ type: 'set_slot', team, slot });
+  }
+
+  sendSwapRequest(targetId) {
+    this._send({ type: 'swap_request', target_id: targetId });
+  }
+
+  sendSwapResponse(fromId, accept) {
+    this._send({ type: 'swap_response', from_id: fromId, accept: Boolean(accept) });
+  }
+
+  movePlayer(targetId, team, slot) {
+    this._send({ type: 'move_player', target_id: targetId, team, slot });
   }
 
   toggleBots() {

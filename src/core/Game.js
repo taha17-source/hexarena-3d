@@ -889,6 +889,11 @@ export class Game {
     this.arena.setFkArc(null, 0);
     this.arena.setFkGkLine?.(0, 0, 0, 0, false);
     this.hud?.showFkAim?.(false);
+    this.controls.setFkAimMode?.(false);
+  }
+
+  shootFk() {
+    this._executeFkShot();
   }
 
   setFkPower(power) {
@@ -1070,8 +1075,7 @@ export class Game {
 
     // İnsan frikik/penaltı kullanıyorsa nişan modu: kamera arkaya, çizerek vuruş.
     // Yalnızca rakip yarı sahada; kendi yarı sahada normal akış.
-    const fkInOppHalf = carrier && (carrier.team === MATCH.TEAM_BLUE ? b.x > -2 : b.x < 2);
-    if ((kind === 'free-kick' || kind === 'penalty') && carrier && carrier.isHuman && (kind === 'penalty' || fkInOppHalf)) {
+    if ((kind === 'free-kick' || kind === 'penalty') && carrier && carrier.isHuman) {
       const goalX = carrier.team === MATCH.TEAM_BLUE ? PITCH.HALF_W : -PITCH.HALF_W;
       this._fkAim = {
         dragId: null, sx: 0, sy: 0, lastX: 0, lastT: 0, velX: 0,
@@ -1080,6 +1084,7 @@ export class Game {
       };
       this.restartTimer = 25;
       this.arena.setFreeKickCamera(b.x, b.z, carrier.team === MATCH.TEAM_BLUE ? 1 : -1, true);
+      this.controls.setFkAimMode?.(true);
       this.hud?.showFkAim?.(true);
       this.hud?.setFkPower?.(0.55);
       this.controls.setEnabled(true);

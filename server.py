@@ -417,6 +417,73 @@ async def ws_endpoint(ws: WebSocket) -> None:
                 await broadcast_room(current_room, {"type": "room_state", "room": current_room.to_public()})
                 continue
 
+            if mtype == "set_slot" and not current_room.in_match:
+                player = current_room.players.get(pid)
+                if not player:
+                    continue
+                team = data.get("team")
+                slot = data.get("slot")
+                if team not in ("blue", "red") or not isinstance(slot, int) or slot < 0 or slot > 2:
+                    continue
+                if any(p.team == team and p.slot == slot and p.id != pid for p in current_room.players.values()):
+                    await ws.send_text(json.dumps({"type": "error", "message": "O slot dolu."}))
+                    continue
+                player.team = team
+                player.slot = slot
+                await broadcast_room(current_room, {"type": "room_state", "room": current_room.to_public()})
+                continue
+
+            if mtype == "swap_request" and not current_room.in_match:
+                target = current_room.players.get(str(data.get("target_id") or ""))
+                sender = current_room.players.get(pid)
+                if target and sender and target.id != pid:
+                    try:
+                        await target.ws.send_text(json.dumps({
+                            "type": "swap_request",
+                            "from": pid,
+                            "fromName": sender.name,
+                        }))
+                    except Exception:
+                        pass
+                continue
+
+            if mtype == "swap_response" and not current_room.in_match:
+                requester = current_room.players.get(str(data.get("from_id") or ""))
+                me = current_room.players.get(pid)
+                if requester and me and requester.id != pid:
+                    if data.get("accept"):
+                        me.team, requester.team = requester.team, me.team
+                        me.slot, requester.slot = requester.slot, me.slot
+                        await broadcast_room(current_room, {"type": "room_state", "room": current_room.to_public()})
+                    else:
+                        try:
+                            await requester.ws.send_text(json.dumps({
+                                "type": "swap_declined",
+                                "from": pid,
+                                "fromName": me.name,
+                            }))
+                        except Exception:
+                            pass
+                continue
+
+            if mtype == "move_player" and pid == current_room.host_id and not current_room.in_match:
+                target = current_room.players.get(str(data.get("target_id") or ""))
+                team = data.get("team")
+                slot = data.get("slot")
+                if target and team in ("blue", "red") and isinstance(slot, int) and 0 <= slot <= 2:
+                    occupant = next(
+                        (p for p in current_room.players.values() if p.id != target.id and p.team == team and p.slot == slot),
+                        None,
+                    )
+                    if occupant is not None:
+                        target.team, occupant.team = occupant.team, target.team
+                        target.slot, occupant.slot = occupant.slot, target.slot
+                    else:
+                        target.team = team
+                        target.slot = slot
+                    await broadcast_room(current_room, {"type": "room_state", "room": current_room.to_public()})
+                continue
+
             if mtype == "toggle_bots" and pid == current_room.host_id:
                 current_room.fill_bots = not current_room.fill_bots
                 await broadcast_room(current_room, {"type": "room_state", "room": current_room.to_public()})

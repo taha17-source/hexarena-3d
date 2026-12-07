@@ -188,6 +188,26 @@ const hud = new HUD({
     game?.setFkPower?.(power);
   },
 
+  onFkShoot() {
+    game?.shootFk?.();
+  },
+
+  onSelfSlot(team, slot) {
+    netClient?.setSlot(team, slot);
+  },
+
+  onSwapRequest(targetId) {
+    netClient?.sendSwapRequest(targetId);
+  },
+
+  onHostMove(targetId, team, slot) {
+    netClient?.movePlayer(targetId, team, slot);
+  },
+
+  onSwapResponse(fromId, accept) {
+    netClient?.sendSwapResponse(fromId, accept);
+  },
+
   onPractice(kind) {
     netClient?.leaveRoom();
     game?.startPractice({ ...hud.getSettings(), kind });
@@ -234,6 +254,14 @@ netClient = new NetClient({
   onError(message) {
     hud.setLobbyStatus(message, true);
     hud.showToast?.(message, 'error', 2600);
+  },
+
+  onSwapRequest(msg) {
+    hud.showSwapRequest?.(msg.fromName || 'Bir oyuncu', msg.from);
+  },
+
+  onSwapDeclined() {
+    hud.showToast?.('🔄 Yer değişimi reddedildi', 'info', 2200);
   },
 });
 

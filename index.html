@@ -432,6 +432,19 @@
     </div>
   </div>
 
+  <!-- Yer değişimi isteği penceresi -->
+  <div id="swapModal" class="overlay-backdrop hidden" style="z-index:85">
+    <div class="auth-card" style="max-width:340px;text-align:center">
+      <div style="font-size:34px">🔄</div>
+      <h2 class="lobby-title" style="font-size:19px"><span id="swapFromName">Oyuncu</span> yer değiştirmek istiyor</h2>
+      <p class="lobby-subtitle">Onaylarsan pozisyonlarınız değişir.</p>
+      <div class="pm-actions" style="margin-top:14px">
+        <button id="btnSwapDecline" type="button" class="btn-danger">✕ Reddet</button>
+        <button id="btnSwapAccept" type="button" class="btn-accent" style="flex:1">✓ Kabul Et</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Frikik güç çubuğu (sağda, sürükleyerek güç ayarı) -->
   <div id="fkPowerWrap" class="fk-power-wrap hidden">
     <div class="fk-power-track"><div id="fkPowerFill" class="fk-power-fill"></div></div>

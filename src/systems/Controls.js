@@ -164,6 +164,12 @@ export class Controls {
     this._syncTouchVisibility();
   }
 
+  setFkAimMode(on) {
+    this._fkAimMode = Boolean(on);
+    this.mobileRoot?.classList.toggle('fk-aiming', this._fkAimMode);
+    if (this._fkAimMode) this.reset();
+  }
+
   setGKMode(on) {
     this._gkMode = Boolean(on);
     this._syncPossessionLabels();

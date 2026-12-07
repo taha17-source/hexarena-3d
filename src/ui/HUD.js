@@ -121,6 +121,11 @@ export class HUD {
       fkPowerWrap: $('fkPowerWrap'),
       fkPowerFill: $('fkPowerFill'),
       fkPowerPct: $('fkPowerPct'),
+      btnFkShoot: $('btnFkShoot'),
+      swapModal: $('swapModal'),
+      swapFromName: $('swapFromName'),
+      btnSwapAccept: $('btnSwapAccept'),
+      btnSwapDecline: $('btnSwapDecline'),
       practicePanel: $('practicePanel'),
       practiceInfo: $('practiceInfo'),
       btnPracticeNext: $('btnPracticeNext'),
@@ -579,6 +584,58 @@ export class HUD {
       this.handlers.onPracticeExit?.();
     });
 
+    e.btnFkShoot?.addEventListener('click', () => {
+      Sfx.click();
+      this.handlers.onFkShoot?.();
+    });
+
+    // Oda pozisyon tahtası: boş slota geç, doluya takas isteği / host taşıması
+    e.roomLobbyPanel?.addEventListener('click', (ev) => {
+      const slotEl = ev.target.closest('[data-slot-team]');
+      if (!slotEl) return;
+      const team = slotEl.dataset.slotTeam;
+      const slot = Number(slotEl.dataset.slot);
+      const occupantId = slotEl.dataset.player || '';
+      unlockAudio();
+      Sfx.click();
+      if (this._roomIsHost && this._selectedPlayerId) {
+        this.handlers.onHostMove?.(this._selectedPlayerId, team, slot);
+        this._selectedPlayerId = null;
+        if (this._roomState) this.showRoomLobby(this._roomState, this._roomSelfId);
+        return;
+      }
+      if (!occupantId) {
+        this.handlers.onSelfSlot?.(team, slot);
+        return;
+      }
+      if (occupantId === this._roomSelfId) {
+        if (this._roomIsHost) {
+          this._selectedPlayerId = occupantId;
+          this.setLobbyStatus('👑 Oyuncu seçildi — şimdi taşınacağı slota dokun', false);
+          if (this._roomState) this.showRoomLobby(this._roomState, this._roomSelfId);
+        }
+        return;
+      }
+      if (this._roomIsHost) {
+        this._selectedPlayerId = occupantId;
+        this.setLobbyStatus('👑 Oyuncu seçildi — şimdi taşınacağı slota dokun', false);
+        if (this._roomState) this.showRoomLobby(this._roomState, this._roomSelfId);
+        return;
+      }
+      this.handlers.onSwapRequest?.(occupantId);
+    });
+
+    e.btnSwapAccept?.addEventListener('click', () => {
+      Sfx.click();
+      this.hideSwapModal();
+      this.handlers.onSwapResponse?.(this._swapFromId, true);
+    });
+    e.btnSwapDecline?.addEventListener('click', () => {
+      Sfx.click();
+      this.hideSwapModal();
+      this.handlers.onSwapResponse?.(this._swapFromId, false);
+    });
+
     // Frikik güç çubuğu: dikey sürükle, güç ayarlansın
     const fkWrap = e.fkPowerWrap;
     if (fkWrap) {
@@ -746,8 +803,19 @@ export class HUD {
     if (this._el.practiceInfo) this._el.practiceInfo.textContent = txt;
   }
 
+  showSwapRequest(fromName, fromId) {
+    this._swapFromId = fromId;
+    if (this._el.swapFromName) this._el.swapFromName.textContent = fromName;
+    this._el.swapModal?.classList.remove('hidden');
+  }
+
+  hideSwapModal() {
+    this._el.swapModal?.classList.add('hidden');
+  }
+
   showFkAim(on) {
     this._el.fkPowerWrap?.classList.toggle('hidden', !on);
+    this._el.btnFkShoot?.classList.toggle('hidden', !on);
   }
 
   setFkPower(power) {
@@ -828,6 +896,11 @@ export class HUD {
 
   showRoomLobby(room, selfId) {
     const e = this._el;
+    if (room) {
+      this._roomState = room;
+      this._roomSelfId = selfId;
+      this._roomIsHost = room.host_id === selfId;
+    }
     if (!room) {
       e.lobbyMainGrid?.classList.remove('hidden');
       e.roomLobbyPanel?.classList.add('hidden');
@@ -842,13 +915,14 @@ export class HUD {
       const players = (room.players || []).filter((p) => p.team === team);
       const rows = [];
       for (let s = 0; s < 3; s++) {
-        const found = players.find((p) => p.slot === s) || players[s];
+        const found = players.find((p) => p.slot === s);
         if (found) {
           const crown = found.is_host ? ' 👑' : '';
           const you = found.id === selfId ? ' (Sen)' : '';
-          rows.push(`<div class="rtc-slot">${this._esc(found.name)}${crown}${you}</div>`);
+          const sel = this._selectedPlayerId === found.id ? ' selected' : '';
+          rows.push(`<button type="button" class="rtc-slot${sel}" data-slot-team="${team}" data-slot="${s}" data-player="${this._esc(found.id)}">${this._esc(found.name)}${crown}${you}</button>`);
         } else {
-          rows.push('<div class="rtc-slot bot">🤖 Akıllı Bot (Açık Slot)</div>');
+          rows.push(`<button type="button" class="rtc-slot bot" data-slot-team="${team}" data-slot="${s}" data-player="">🤖 Boş slot — geçmek için dokun</button>`);
         }
       }
       return rows.join('');
