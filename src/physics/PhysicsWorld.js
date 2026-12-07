@@ -414,12 +414,15 @@ export class PhysicsWorld {
   }
 
   flushEvents() {
-    for (let i = 0; i < this.eventCount; i++) {
-      const ev = this.events[i];
-      const cb = this.callbacks[ev.type];
-      if (cb) cb(ev);
+    try {
+      for (let i = 0; i < this.eventCount; i++) {
+        const ev = this.events[i];
+        const cb = this.callbacks[ev.type];
+        if (cb) cb(ev);
+      }
+    } finally {
+      this.eventCount = 0;
     }
-    this.eventCount = 0;
   }
 
   step(dt = PHYSICS.FIXED_DT, allowGoalCheck = true) {
@@ -1599,34 +1602,33 @@ export class PhysicsWorld {
     const r = ent.r;
     const maxZ = PITCH.HALF_H - r;
     const maxX = PITCH.HALF_W - r;
-    const inGoalBand = Math.abs(ent.z) < PITCH.GOAL_HALF_W - (isPlayer ? 0.05 : 0);
+    // Players tuck inside the goal band so they never slide into the net.
+    const inGoalBand = isPlayer || Math.abs(ent.z) < PITCH.GOAL_HALF_W;
 
-    // Side walls
-    if (isPlayer && ent.z < -maxZ) {
+    // Side walls. The ball bounces off the touchline below a critical velocity;
+    // above it the out-of-play check awards the throw-in instead.
+    if (ent.z < -maxZ) {
       ent.z = -maxZ;
       if (ent.vz < 0) {
         const imp = -ent.vz;
-        ent.vz = -ent.vz * restitution;
-        if (!isPlayer && imp > 3.5) this._emit('onWallHit', ent.x, ent.y, -PITCH.HALF_H, Math.min(1, imp / 22), 0, '', -1, -1, false, false, false);
-        if (!isPlayer && Math.abs(ent.vx) > 8.5) {
-          const teamOppositeLastTouch = this.lastTouchIndex === -1 ? '' : (this.players[this.lastTouchIndex].team === MATCH.TEAM_BLUE ? MATCH.TEAM_RED : MATCH.TEAM_BLUE);
-                    // Note: emitter uses Generic Event Slot, event handler should interpret'onSetPiece' based on position (side -> throw_in)
+        if (isPlayer || imp <= 8.5) {
+          ent.vz = -ent.vz * restitution;
+          if (!isPlayer && imp > 3.5) this._emit('onWallHit', ent.x, ent.y, -PITCH.HALF_H, Math.min(1, imp / 22), 0, '', -1, -1, false, false, false);
         }
       }
-    } else if (isPlayer && ent.z > maxZ) {
+    } else if (ent.z > maxZ) {
       ent.z = maxZ;
       if (ent.vz > 0) {
         const imp = ent.vz;
-        ent.vz = -ent.vz * restitution;
-        if (!isPlayer && imp > 3.5) this._emit('onWallHit', ent.x, ent.y, PITCH.HALF_H, Math.min(1, imp / 22), 0, '', -1, -1, false, false, false);
-        if (!isPlayer && Math.abs(ent.vx) > 8.5) {
-          const teamOppositeLastTouch = this.lastTouchIndex === -1 ? '' : (this.players[this.lastTouchIndex].team === MATCH.TEAM_BLUE ? MATCH.TEAM_RED : MATCH.TEAM_BLUE);
-                  }
+        if (isPlayer || imp <= 8.5) {
+          ent.vz = -ent.vz * restitution;
+          if (!isPlayer && imp > 3.5) this._emit('onWallHit', ent.x, ent.y, PITCH.HALF_H, Math.min(1, imp / 22), 0, '', -1, -1, false, false, false);
+        }
       }
     }
 
     // Rounded corners
-    if (isPlayer && Math.abs(ent.x) > CORNER_CX && Math.abs(ent.z) > CORNER_CZ) {
+    if (Math.abs(ent.x) > CORNER_CX && Math.abs(ent.z) > CORNER_CZ) {
       const cx = ent.x > 0 ? CORNER_CX : -CORNER_CX;
       const cz = ent.z > 0 ? CORNER_CZ : -CORNER_CZ;
       const dx = ent.x - cx;
@@ -1646,32 +1648,30 @@ export class PhysicsWorld {
       }
     }
 
-    // End walls & Goal pockets
-    if (!inGoalBand && isPlayer) {
+    // End walls & Goal pockets. Same rule as the touchline: the ball rebounds
+    // only when slow; fast balls escape for the goal-kick / corner check.
+    if (!inGoalBand) {
       if (ent.x < -maxX) {
         ent.x = -maxX;
         if (ent.vx < 0) {
           const imp = -ent.vx;
-          ent.vx = -ent.vx * restitution;
-          if (!isPlayer && imp > 3.5) this._emit('onWallHit', -PITCH.HALF_W, ent.y, ent.z, Math.min(1, imp / 22), 0, '', -1, -1, false, false, false);
-          if (!isPlayer && Math.hypot(ent.vz, ent.vy) > 8.5) {
-            const teamOppositeLastTouch = this.lastTouchIndex === -1 ? '' : (this.players[this.lastTouchIndex].team === MATCH.TEAM_BLUE ? MATCH.TEAM_RED : MATCH.TEAM_BLUE);
-                      }
+          if (isPlayer || (imp <= 8.5 && Math.hypot(ent.vz, ent.vy) <= 8.5)) {
+            ent.vx = -ent.vx * restitution;
+            if (!isPlayer && imp > 3.5) this._emit('onWallHit', -PITCH.HALF_W, ent.y, ent.z, Math.min(1, imp / 22), 0, '', -1, -1, false, false, false);
+          }
         }
       } else if (ent.x > maxX) {
         ent.x = maxX;
         if (ent.vx > 0) {
           const imp = ent.vx;
-          ent.vx = -ent.vx * restitution;
-          if (!isPlayer && imp > 3.5) this._emit('onWallHit', PITCH.HALF_W, ent.y, ent.z, Math.min(1, imp / 22), 0, '', -1, -1, false, false, false);
-          if (!isPlayer && Math.hypot(ent.vz, ent.vy) > 8.5) {
-            const teamOppositeLastTouch = this.lastTouchIndex === -1 ? '' : (this.players[this.lastTouchIndex].team === MATCH.TEAM_BLUE ? MATCH.TEAM_RED : MATCH.TEAM_BLUE);
-                      }
+          if (isPlayer || (imp <= 8.5 && Math.hypot(ent.vz, ent.vy) <= 8.5)) {
+            ent.vx = -ent.vx * restitution;
+            if (!isPlayer && imp > 3.5) this._emit('onWallHit', PITCH.HALF_W, ent.y, ent.z, Math.min(1, imp / 22), 0, '', -1, -1, false, false, false);
+          }
         }
       }
-    } else if (!inGoalBand) {
-      // ball passes out; _checkOutOfPlay handles it
     } else {
+      // Ball / player inside the goal pocket
       // Inside goal pocket
       const backLimit = GOAL_BACK_X - r;
       if (ent.x < -backLimit) {
@@ -1949,23 +1949,23 @@ export class PhysicsWorld {
     out.sb = this.scoreBlue;
     out.sr = this.scoreRed;
     out.ci = b.carrierIndex;
-    out.bx = Number(b.x.toFixed(3));
-    out.by = Number(b.y.toFixed(3));
-    out.bz = Number(b.z.toFixed(3));
-    out.bvx = Number(b.vx.toFixed(2));
-    out.bvz = Number(b.vz.toFixed(2));
+    out.bx = Math.round(b.x * 1000) / 1000;
+    out.by = Math.round(b.y * 1000) / 1000;
+    out.bz = Math.round(b.z * 1000) / 1000;
+    out.bvx = Math.round(b.vx * 100) / 100;
+    out.bvz = Math.round(b.vz * 100) / 100;
     out.lpt = b.lastPassTeam || '';
     if (!out.p) out.p = new Array(6);
     for (let i = 0; i < 6; i++) {
       const p = this.players[i];
       if (!out.p[i]) out.p[i] = [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0];
       const slot = out.p[i];
-      slot[0] = Number(p.x.toFixed(3));
-      slot[1] = Number(p.z.toFixed(3));
-      slot[2] = Number(p.vx.toFixed(2));
-      slot[3] = Number(p.vz.toFixed(2));
-      slot[4] = Number(p.facingX.toFixed(2));
-      slot[5] = Number(p.facingZ.toFixed(2));
+      slot[0] = Math.round(p.x * 1000) / 1000;
+      slot[1] = Math.round(p.z * 1000) / 1000;
+      slot[2] = Math.round(p.vx * 100) / 100;
+      slot[3] = Math.round(p.vz * 100) / 100;
+      slot[4] = Math.round(p.facingX * 100) / 100;
+      slot[5] = Math.round(p.facingZ * 100) / 100;
       slot[6] = Math.round(p.stamina);
       slot[7] = p.stats.goals;
       slot[8] = p.stats.assists;

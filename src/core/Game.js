@@ -995,10 +995,11 @@ export class Game {
       if (tGoal > 0) {
         let crossZ = b.z + Math.sin(yaw) * tGoal;
         crossZ = Math.max(-PITCH.GOAL_HALF_W + 0.2, Math.min(PITCH.GOAL_HALF_W - 0.2, crossZ));
+        const human = this.physics.players[this.humanIndex];
         let gk = null;
-        for (let i = 0; i < 6; i++) {
+        for (let i = 0; human && i < 6; i++) {
           const gp = this.physics.players[i];
-          if (gp.active && gp.isGK && gp.team !== this.physics.players[this.humanIndex].team) { gk = gp; break; }
+          if (gp.active && gp.isGK && gp.team !== human.team) { gk = gp; break; }
         }
         if (gk) this.arena.setFkGkLine(gk.x, gk.z, goalX, crossZ, true);
       }
@@ -1009,6 +1010,7 @@ export class Game {
     const a = this._fkAim;
     if (!a) return;
     const p = this.physics.players[this.humanIndex];
+    if (!p) return;
     const power = a.effectivePower !== undefined ? a.effectivePower : 0.55;
     let yaw = a.baseYaw + a.yawOff;
     const speed = 10 + power * 23;
@@ -1049,6 +1051,11 @@ export class Game {
 
   _beginRestartPause(kind = '') {
     if (this.phase !== 'playing' && this.phase !== 'golden_goal') return;
+    // Yeni duran top: önceki (yoksa) nişan ucunun drag/curve değerleri taşınmasın
+    if (this._fkAim) {
+      this._fkAim.dragPower = 0;
+      this._fkAim.curve = 0;
+    }
     this._preRestartPhase = this.phase;
     this.phase = 'restart';
     this.restartTimer = 1.15;
@@ -1539,9 +1546,11 @@ export class Game {
     // Antrenman görevi ilerlemesi (serbest oyunda ilk sefer)
     if (this._drill) {
       const hp = this.physics.players[this.humanIndex];
-      this._drill.move += Math.hypot(hp.x - this._drill.lx, hp.z - this._drill.lz);
-      this._drill.lx = hp.x;
-      this._drill.lz = hp.z;
+      if (hp) {
+        this._drill.move += Math.hypot(hp.x - this._drill.lx, hp.z - this._drill.lz);
+        this._drill.lx = hp.x;
+        this._drill.lz = hp.z;
+      }
       if (this.physics.ball.shotStyle === 'chip') this._drill.chip = true;
     }
 
@@ -1568,8 +1577,8 @@ export class Game {
         const hp2 = this.physics.players[this.humanIndex];
         const steps = [
           { label: '🏃 Hareket et (3m)', done: this._drill.move >= 3 },
-          { label: '⚽ Şut çek ×2', done: hp2.stats.shots >= 2 },
-          { label: '🎯 Pas ver', done: hp2.stats.passes >= 1 },
+          { label: '⚽ Şut çek ×2', done: hp2 ? hp2.stats.shots >= 2 : false },
+          { label: '🎯 Pas ver', done: hp2 ? hp2.stats.passes >= 1 : false },
           { label: '🪂 Aşırtma dene (kaleye yakın)', done: this._drill.chip },
         ];
         this.hud?.updateDrill?.(steps);

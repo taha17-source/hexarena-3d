@@ -73,6 +73,9 @@ class MatchStatPayload(BaseModel):
     assists: int = 0
     is_mvp: bool = False
     mode: str = "3v3"
+    gk_matches: int = 0
+    saves: int = 0
+    shots_faced: int = 0
 
 
 def gen_room_code() -> str:
@@ -265,6 +268,9 @@ async def api_record_match(
         assists=payload.assists,
         is_mvp=payload.is_mvp,
         mode=payload.mode,
+        gk_matches=payload.gk_matches,
+        saves=payload.saves,
+        shots_faced=payload.shots_faced,
     )
     return JSONResponse({"ok": True, "user": updated})
 
@@ -501,8 +507,13 @@ async def ws_endpoint(ws: WebSocket) -> None:
                 continue
 
             if mtype == "score_update" and pid == current_room.host_id:
-                current_room.score_blue = int(data.get("blue") or 0)
-                current_room.score_red = int(data.get("red") or 0)
+                try:
+                    blue = int(data.get("blue") or 0)
+                    red = int(data.get("red") or 0)
+                except (ValueError, TypeError):
+                    continue
+                current_room.score_blue = max(0, min(99, blue))
+                current_room.score_red = max(0, min(99, red))
                 await broadcast_room_list()
                 continue
 

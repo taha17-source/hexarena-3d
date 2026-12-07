@@ -826,8 +826,15 @@ export class HUD {
   }
 
   showDesktopBlockIfNeeded() {
-    const coarse = typeof window !== 'undefined' && window.matchMedia
-      && window.matchMedia('(pointer: coarse)').matches;
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const forceMobile = params.get('mobile') === '1' || params.get('preview') === '1';
+    const isLocal = window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost';
+    if (forceMobile || isLocal) {
+      document.body.classList.add('touch-active');
+      return;
+    }
+    const coarse = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
     const touchPoints = typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0;
     if (!coarse && !touchPoints) {
       this._el.desktopBlock?.classList.remove('hidden');

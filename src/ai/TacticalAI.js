@@ -325,6 +325,54 @@ export class TacticalAI {
       return;
     }
 
+    // Duran top kullanan bot sürerek başlamaz: penaltıda şut, frikikte/autta pas.
+    // GK rolünden önce gelir ki kaleci/aut vuruşları GK erken dönüşüyle yutulmasın.
+    if (bs.restartPlay) {
+      const play = bs.restartPlay;
+      // Şut bir kez başlatılır; biterken yeniden kurulmaz ki menzile ulaşıp ateşlesin.
+      if (play === 'shoot' && bs.chargingShot) {
+        bs.restartPlay = null;
+      } else if (play === 'shoot') {
+        let gkZ = 0;
+        for (let i = 0; i < 6; i++) {
+          const op = physics.players[i];
+          if (op.active && op.team !== p.team && op.isGK) { gkZ = op.z; break; }
+        }
+        const cornerZ = (gkZ > 0 ? -1 : 1) * (PITCH.GOAL_HALF_W - 0.8);
+        const dx = oppGoalX - p.x;
+        const dz = cornerZ - p.z;
+        const len = Math.hypot(dx, dz) || 1;
+        bs.aimX = dx / len;
+        bs.aimZ = dz / len;
+        bs.chargingShot = true;
+        bs.chargingFinesse = false;
+        bs.chargeTimer = 0;
+        bs.chargeTarget = 0.22;
+        inp.shootHeld = true;
+        // Charge armed: consume the request now so it is not re-armed next tick.
+        bs.restartPlay = null;
+      } else {
+        const mateIdx = this._findBestOpenMate(physics, p, atkSign);
+        if (mateIdx >= 0) {
+          const mate = physics.players[mateIdx];
+          const dx = mate.x - p.x;
+          const dz = mate.z - p.z;
+          const len = Math.hypot(dx, dz) || 1;
+          bs.aimX = dx / len;
+          bs.aimZ = dz / len;
+          if (len > 18) inp.loftPressed = true;
+          else inp.passPressed = true;
+        } else {
+          bs.aimX = atkSign;
+          bs.aimZ = 0;
+          inp.loftPressed = true;
+        }
+        // Pass/loft edge flag is set on the frame it is decided: clear it here.
+        bs.restartPlay = null;
+      }
+      return;
+    }
+
     // GK distribution: hold briefly then pass out to open teammate
     if (bs.role === 'GK') {
       bs.targetX = ownGoalX + atkSign * 5.0;
@@ -387,47 +435,6 @@ export class TacticalAI {
             bs.aimZ = p.z > 0 ? -0.69 : 0.69;
             inp.loftPressed = true;
           }
-        }
-      }
-      return;
-    }
-
-    // Duran top kullanan bot sürerek başlamaz: penaltıda şut, frikikte/autta pas
-    if (bs.restartPlay) {
-      const play = bs.restartPlay;
-      bs.restartPlay = null;
-      if (play === 'shoot') {
-        let gkZ = 0;
-        for (let i = 0; i < 6; i++) {
-          const op = physics.players[i];
-          if (op.active && op.team !== p.team && op.isGK) { gkZ = op.z; break; }
-        }
-        const cornerZ = (gkZ > 0 ? -1 : 1) * (PITCH.GOAL_HALF_W - 0.8);
-        const dx = oppGoalX - p.x;
-        const dz = cornerZ - p.z;
-        const len = Math.hypot(dx, dz) || 1;
-        bs.aimX = dx / len;
-        bs.aimZ = dz / len;
-        bs.chargingShot = true;
-        bs.chargingFinesse = false;
-        bs.chargeTimer = 0;
-        bs.chargeTarget = 0.22;
-        inp.shootHeld = true;
-      } else {
-        const mateIdx = this._findBestOpenMate(physics, p, atkSign);
-        if (mateIdx >= 0) {
-          const mate = physics.players[mateIdx];
-          const dx = mate.x - p.x;
-          const dz = mate.z - p.z;
-          const len = Math.hypot(dx, dz) || 1;
-          bs.aimX = dx / len;
-          bs.aimZ = dz / len;
-          if (len > 18) inp.loftPressed = true;
-          else inp.passPressed = true;
-        } else {
-          bs.aimX = atkSign;
-          bs.aimZ = 0;
-          inp.loftPressed = true;
         }
       }
       return;
