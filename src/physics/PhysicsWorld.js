@@ -34,6 +34,8 @@ function createInputSlot() {
     finesseJustPressed: false,
     finesseJustReleased: false,
     chipPressed: false,
+    skillPressed: false,
+    powerPressed: false,
   };
 }
 
@@ -79,6 +81,9 @@ function createPlayer(index) {
     slideDirZ: 0,
     tackleCooldown: 0,
     contestCooldown: 0,
+    prevPressHeld: false,
+    skillCooldown: 0,
+    skillTimer: 0,
     chaseBallTimer: 0,
     passCallTimer: 0,
     passCallType: '', // Pro-Clubs call: 'pass' | 'through' | 'loft' | 'shoot'
@@ -138,6 +143,7 @@ export class PhysicsWorld {
       onTackle: callbacks.onTackle || null,
       onPenalty: callbacks.onPenalty || null,
       onSetPiece: callbacks.onSetPiece || null,
+      onSkill: callbacks.onSkill || null,
     };
 
     this.players = new Array(6);
@@ -215,6 +221,7 @@ export class PhysicsWorld {
     this.callbacks.onTackle = callbacks.onTackle || null;
     this.callbacks.onPenalty = callbacks.onPenalty || null;
     this.callbacks.onSetPiece = callbacks.onSetPiece || null;
+    this.callbacks.onSkill = callbacks.onSkill || null;
   }
 
   setHumanPlayerName(name) {
@@ -242,6 +249,8 @@ export class PhysicsWorld {
     dst.finesseJustPressed = !!src.finesseJustPressed;
     dst.finesseJustReleased = !!src.finesseJustReleased;
     dst.chipPressed = !!src.chipPressed;
+    if (src.skillPressed) dst.skillPressed = true;
+    if (src.powerPressed) dst.powerPressed = true;
   }
 
   resetMatch(freePlay = false) {
@@ -332,8 +341,11 @@ export class PhysicsWorld {
       p.stunTimer = 0;
       p.slideTimer = 0;
       p.slideCooldown = 0;
+      p.skillCooldown = 0;
+      p.skillTimer = 0;
       p.tackleCooldown = 0;
       p.contestCooldown = 0;
+      p.prevPressHeld = false;
       p.chaseBallTimer = 0;
       p.passCallTimer = 0;
       p.passCallType = '';
@@ -360,6 +372,8 @@ export class PhysicsWorld {
       inp.finesseJustPressed = false;
       inp.finesseJustReleased = false;
       inp.chipPressed = false;
+      inp.skillPressed = false;
+      inp.powerPressed = false;
     }
   }
 
@@ -448,11 +462,16 @@ export class PhysicsWorld {
       inp.finesseJustPressed = false;
       inp.finesseJustReleased = false;
       inp.chipPressed = false;
+      inp.skillPressed = false;
+      inp.powerPressed = false;
     }
 
     // 5. Goal check & flush queued callbacks (onGoal, onKick, onPassConfirmed, etc.)
     if (allowGoalCheck && !this.goalLocked) {
       this._checkGoal();
+    }
+    if (allowGoalCheck && !this.goalLocked) {
+      this._checkOutOfPlay();
     }
     this.flushEvents();
   }
@@ -469,6 +488,8 @@ export class PhysicsWorld {
       if (p.stunTimer > 0) p.stunTimer = Math.max(0, p.stunTimer - dt);
       if (p.slideTimer > 0) p.slideTimer = Math.max(0, p.slideTimer - dt);
       if (p.slideCooldown > 0) p.slideCooldown = Math.max(0, p.slideCooldown - dt);
+      if (p.skillCooldown > 0) p.skillCooldown = Math.max(0, p.skillCooldown - dt);
+      if (p.skillTimer > 0) p.skillTimer = Math.max(0, p.skillTimer - dt);
       if (p.tackleCooldown > 0) p.tackleCooldown = Math.max(0, p.tackleCooldown - dt);
       if (p.contestCooldown > 0) p.contestCooldown = Math.max(0, p.contestCooldown - dt);
       if (p.chaseBallTimer > 0) p.chaseBallTimer = Math.max(0, p.chaseBallTimer - dt);
@@ -483,6 +504,9 @@ export class PhysicsWorld {
       if (p.kickAnim > 0) p.kickAnim = Math.max(0, p.kickAnim - dt * 4.2);
 
       p.hasBall = b.carrierIndex === i;
+      // Timed press: yalnız iyi zamanlanmış basış topu alır (tutmak otomatik çalmaz)
+      const pressEdge = inp.passPressed || (inp.pressHeld && !p.prevPressHeld);
+      p.prevPressHeld = inp.pressHeld;
 
       // Turn rates overhauled for snappiness
       const mLen = Math.hypot(inp.moveX, inp.moveZ);
@@ -553,7 +577,9 @@ export class PhysicsWorld {
 
       if (p.hasBall) {
         // Player HAS the ball -> execute PES attacking actions immediately!
-        if (inp.passPressed || p.bufferedAction === 'pass') {
+        if (inp.skillPressed && p.skillCooldown <= 0) {
+          this._executeSkill(p);
+        } else if (inp.passPressed || p.bufferedAction === 'pass') {
           this._executeGroundPass(p);
           p.bufferedAction = '';
           p.kickCharge = 0;
@@ -562,9 +588,14 @@ export class PhysicsWorld {
           p.bufferedAction = '';
           p.kickCharge = 0;
         } else if (inp.chipPressed || inp.loftPressed || p.bufferedAction === 'chip' || p.bufferedAction === 'loft') {
-          // F hem chip hem loft set ediyor: karar mesafe/açıya göre içeride verilir.
-          // (Eski halinde her F basışı her mesafeden kaleye aşırtma şutu gidiyordu.)
-          this._executeLoftOrChip(p, p.kickCharge, false);
+          // ŞUT swipe-up (chip only) = deliberate chip shot; PAS swipe-up / both flags = situational chip-or-loft.
+          const forceChip = (inp.chipPressed && !inp.loftPressed);
+          this._executeLoftOrChip(p, p.kickCharge, forceChip);
+          p.bufferedAction = '';
+          p.kickCharge = 0;
+        } else if (inp.powerPressed) {
+          // ŞUT swipe-right = max-power shot
+          this._executePesShot(p, 1);
           p.bufferedAction = '';
           p.kickCharge = 0;
         } else if (finesseReleased || p.bufferedAction === 'finesse') {
@@ -651,8 +682,8 @@ export class PhysicsWorld {
               }
             }
           }
-          // Standing pressure / tackle
-          if ((inp.pressHeld || inp.passPressed) && p.tackleCooldown <= 0) {
+          // Standing pressure / tackle (timed tap required; holding does not auto-steal)
+          if (pressEdge && p.tackleCooldown <= 0) {
             this._tryStandingTackle(p);
           }
           // Sliding tackle
@@ -683,12 +714,18 @@ export class PhysicsWorld {
     const dist = Math.hypot(dx, dz);
     if (dist <= PHYSICS.TACKLE_REACH && b.y < 1.2) {
       // PES-style body shape: can't poke the ball cleanly from directly behind
-      if (dist > 1e-4 && (p.facingX * dx + p.facingZ * dz) / dist < -0.25) return;
+      if (dist > 1e-4 && (p.facingX * dx + p.facingZ * dz) / dist < -0.25) {
+        p.tackleCooldown = 0.3;
+        return;
+      }
       if (b.carrierIndex >= 0) {
         const carrier = this.players[b.carrierIndex];
         if (carrier.team === p.team) return;
         // Az önce kayarak topu alan oyuncu kısa süre korunur (anında geri çalma yok)
-        if (carrier.contestCooldown > 0) return;
+        if (carrier.contestCooldown > 0) {
+          p.tackleCooldown = 0.45;
+          return;
+        }
         carrier.stunTimer = PHYSICS.STEAL_STUN_SEC;
         carrier.trapLockTimer = 0.55;
         carrier.hasBall = false;
@@ -904,6 +941,24 @@ export class PhysicsWorld {
     this._releaseBall(p, kx, kz, speed, PHYSICS.LOFT_VY, 0, target.index, true, true);
   }
 
+  _executeSkill(p) {
+    // Çalım: hareket yönüne ani patlama + kısa dürtme koruması (top bizde kalır)
+    const inp = this.inputs[p.index];
+    const mLen = Math.hypot(inp.moveX, inp.moveZ);
+    let dirX = p.facingX;
+    let dirZ = p.facingZ;
+    if (mLen > 0.1) { dirX = inp.moveX / mLen; dirZ = inp.moveZ / mLen; }
+    p.vx += dirX * 7.5;
+    p.vz += dirZ * 7.5;
+    p.skillTimer = 0.22;
+    p.skillCooldown = 1.1;
+    p.stamina = Math.max(0, p.stamina - 12);
+    if (p.stamina <= 0) p.sprintExhausted = true;
+    p.contestCooldown = Math.max(p.contestCooldown, 0.45);
+    p.kickAnim = 1.0;
+    this._emit('onSkill', p.x, 0.3, p.z, 0.4, 0, p.team, p.index, -1, false, false, false);
+  }
+
   _executePesShot(p, charge) {
     // Power shot: low blast, PES-assisted aim toward the opponent goal
     const oppGoalX = p.team === MATCH.TEAM_BLUE ? PITCH.HALF_W : -PITCH.HALF_W;
@@ -1030,6 +1085,7 @@ export class PhysicsWorld {
           maxSpd *= PHYSICS.PLAYER_SPRINT_MULT;
         }
         if (jockeying) maxSpd *= 0.84;
+        if (p.skillTimer > 0) maxSpd += 5.5; // çalım patlaması hız tavanını aşar
         const spd = Math.hypot(p.vx, p.vz);
         if (spd > maxSpd) {
           const s = maxSpd / spd;
@@ -1384,7 +1440,7 @@ export class PhysicsWorld {
     const inGoalBand = Math.abs(ent.z) < PITCH.GOAL_HALF_W - (isPlayer ? 0.05 : 0);
 
     // Side walls
-    if (ent.z < -maxZ) {
+    if (isPlayer && ent.z < -maxZ) {
       ent.z = -maxZ;
       if (ent.vz < 0) {
         const imp = -ent.vz;
@@ -1396,7 +1452,7 @@ export class PhysicsWorld {
           // Note: emitter uses Generic Event Slot, event handler should interpret'onSetPiece' based on position (side -> throw_in)
         }
       }
-    } else if (ent.z > maxZ) {
+    } else if (isPlayer && ent.z > maxZ) {
       ent.z = maxZ;
       if (ent.vz > 0) {
         const imp = ent.vz;
@@ -1410,7 +1466,7 @@ export class PhysicsWorld {
     }
 
     // Rounded corners
-    if (Math.abs(ent.x) > CORNER_CX && Math.abs(ent.z) > CORNER_CZ) {
+    if (isPlayer && Math.abs(ent.x) > CORNER_CX && Math.abs(ent.z) > CORNER_CZ) {
       const cx = ent.x > 0 ? CORNER_CX : -CORNER_CX;
       const cz = ent.z > 0 ? CORNER_CZ : -CORNER_CZ;
       const dx = ent.x - cx;
@@ -1431,7 +1487,7 @@ export class PhysicsWorld {
     }
 
     // End walls & Goal pockets
-    if (!inGoalBand) {
+    if (!inGoalBand && isPlayer) {
       if (ent.x < -maxX) {
         ent.x = -maxX;
         if (ent.vx < 0) {
@@ -1455,6 +1511,8 @@ export class PhysicsWorld {
           }
         }
       }
+    } else if (!inGoalBand) {
+      // ball passes out; _checkOutOfPlay handles it
     } else {
       // Inside goal pocket
       const backLimit = GOAL_BACK_X - r;
@@ -1475,6 +1533,119 @@ export class PhysicsWorld {
           ent.z = netSideLimit;
           if (ent.vz > 0) ent.vz = -ent.vz * 0.25;
         }
+      }
+    }
+  }
+
+  _restartWithBall(team, x, z, preferredIdx) {
+    const b = this.ball;
+    let idx = -1;
+    if (preferredIdx >= 0 && this.players[preferredIdx] && this.players[preferredIdx].active && this.players[preferredIdx].team === team) {
+      idx = preferredIdx;
+    } else {
+      let bestNonGk = -1;
+      let bestNonGkDist = 1e9;
+      let bestAny = -1;
+      let bestAnyDist = 1e9;
+      for (let i = 0; i < 6; i++) {
+        const p = this.players[i];
+        if (!p.active || p.team !== team) continue;
+        const d = Math.hypot(p.x - x, p.z - z);
+        if (d < bestAnyDist) {
+          bestAnyDist = d;
+          bestAny = i;
+        }
+        if (!p.isGK && d < bestNonGkDist) {
+          bestNonGkDist = d;
+          bestNonGk = i;
+        }
+      }
+      idx = bestNonGk >= 0 ? bestNonGk : bestAny;
+    }
+
+    b.vx = 0;
+    b.vy = 0;
+    b.vz = 0;
+    b.spinY = 0;
+    b.shotStyle = '';
+    b.lastPassTeam = '';
+    b.x = x;
+    b.z = z;
+    b.y = 0;
+    b.carrierIndex = idx;
+    this.intendedReceiverIndex = -1;
+
+    for (let i = 0; i < 6; i++) {
+      this.players[i].hasBall = false;
+    }
+    if (idx >= 0) {
+      const carrier = this.players[idx];
+      carrier.hasBall = true;
+      carrier.trapLockTimer = 0;
+      carrier.stunTimer = 0;
+      const dx = -x;
+      const dz = -z;
+      const len = Math.hypot(dx, dz);
+      if (len > 1e-4) {
+        // Oyuncu topun olduğu noktaya (saha içi tarafına) gelir, merkeze döner
+        carrier.x = x + (dx / len) * 0.9;
+        carrier.z = z + (dz / len) * 0.9;
+        carrier.facingX = dx / len;
+        carrier.facingZ = dz / len;
+        carrier.vx = 0;
+        carrier.vz = 0;
+      }
+    }
+  }
+
+  _checkOutOfPlay() {
+    const b = this.ball;
+    if (b.carrierIndex !== -1) return;
+
+    // Side line: throw-in
+    if (Math.abs(b.z) > PITCH.HALF_H + b.r * 0.5) {
+      let recvTeam = b.x > 0 ? MATCH.TEAM_RED : MATCH.TEAM_BLUE;
+      if (this.lastTouchIndex >= 0) {
+        const lastTeam = this.players[this.lastTouchIndex].team;
+        recvTeam = lastTeam === MATCH.TEAM_BLUE ? MATCH.TEAM_RED : MATCH.TEAM_BLUE;
+      }
+      const spotX = Math.max(-PITCH.HALF_W + 2, Math.min(PITCH.HALF_W - 2, b.x));
+      const spotZ = (b.z > 0 ? 1 : -1) * (PITCH.HALF_H - 0.9);
+      this._restartWithBall(recvTeam, spotX, spotZ, -1);
+      this._emit('onSetPiece', spotX, 0, spotZ, 1, 0, recvTeam, -1, -1, false, false, false, 'throw-in');
+      return;
+    }
+
+    // End line (outside goal band): goal kick or corner
+    const inBand = Math.abs(b.z) < PITCH.GOAL_HALF_W - 0.05;
+    if (!inBand && Math.abs(b.x) > PITCH.HALF_W + b.r * 0.5) {
+      const gx = b.x > 0 ? 1 : -1;
+      const attacking = gx > 0 ? MATCH.TEAM_BLUE : MATCH.TEAM_RED;
+      const defending = gx > 0 ? MATCH.TEAM_RED : MATCH.TEAM_BLUE;
+      const lastTeam = this.lastTouchIndex >= 0 ? this.players[this.lastTouchIndex].team : '';
+      if (lastTeam === attacking) {
+        // Goal kick for defending team (GK)
+        let gkIdx = -1;
+        for (let i = 0; i < 6; i++) {
+          const p = this.players[i];
+          if (p.active && p.team === defending && p.isGK) {
+            gkIdx = i;
+            break;
+          }
+        }
+        const spotX = gx * (PITCH.HALF_W - 5.5);
+        this._restartWithBall(defending, spotX, 0, gkIdx);
+        this._emit('onSetPiece', spotX, 0, 0, 1, 0, defending, gkIdx, -1, false, false, false, 'goal-kick');
+      } else {
+        // Corner for attacking team
+        let zRef = b.z;
+        if (zRef === 0) {
+          zRef = (this.lastTouchIndex >= 0 ? this.players[this.lastTouchIndex].z : 1);
+        }
+        const spotX = gx * (PITCH.HALF_W - 2.2);
+        const spotZ = (zRef > 0 ? 1 : -1) * (PITCH.HALF_H - 2.2);
+        this._restartWithBall(attacking, spotX, spotZ, -1);
+        this._emit('onSetPiece', spotX, 0, spotZ, 1, 0, attacking, -1, -1, false, false, false, 'corner');
       }
     }
   }

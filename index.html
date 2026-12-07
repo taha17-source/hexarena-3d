@@ -74,6 +74,16 @@
       </div>
     </div>
 
+    <div id="drillPanel" class="drill-panel hidden">
+      <div class="drill-head">🎯 ANTRENMAN GÖREVİ</div>
+      <div id="drillSteps" class="drill-steps"></div>
+    </div>
+
+    <div id="drillPanel" class="drill-panel hidden">
+      <div class="drill-head">🎯 ANTRENMAN GÖREVİ</div>
+      <div id="drillSteps" class="drill-steps"></div>
+    </div>
+
     <div id="toastArea" class="toast-area" aria-live="polite"></div>
 
     <div id="countdownOverlay" class="countdown-overlay hidden">
@@ -100,13 +110,13 @@
         </div>
       </div>
       <div id="controlsHint" class="controls-hint">
-        <span><b>WASD</b> Hareket</span>
-        <span><b>Sol Tık/Space</b> Şut/Kayma</span>
-        <span><b>Q</b> Plase</span>
-        <span><b>F</b> Aşırtma</span>
-        <span><b>Sağ Tık</b> Pas/Baskı</span>
-        <span><b>E</b> Ara Pas</span>
-        <span><b>Shift</b> Depar</span>
+        <span><b>Çubuk</b> Hareket</span>
+        <span><b>ŞUT ↑</b> Aşırtma</span>
+        <span><b>ŞUT →</b> Sert şut</span>
+        <span><b>ŞUT ↓</b> Plase</span>
+        <span><b>PAS ↑</b> Havadan pas</span>
+        <span><b>2× dokun</b> Çalım</span>
+        <span><b>BASKI ↑</b> Kayma</span>
       </div>
     </div>
   </div>
@@ -172,6 +182,8 @@
           </div>
         </div>
         <div class="profile-actions">
+          <button id="btnHowTo" type="button" class="btn-secondary btn-sm">❓ Nasıl Oynanır</button>
+          <button id="btnHowTo" type="button" class="btn-secondary btn-sm">❓ Nasıl Oynanır</button>
           <button id="btnShowLeaderboard" type="button" class="btn-secondary btn-sm">🏆 Sıralama</button>
           <button id="btnAuthLogout" type="button" class="btn-secondary btn-sm">🚪 Çıkış</button>
         </div>
@@ -382,6 +394,42 @@
       <div class="drawer-footer">
         <button id="btnLeaveMatch" class="btn-danger" type="button">🚪 MAÇTAN ÇIK (LOBİ)</button>
         <button id="btnResumeMatch" class="btn-accent" type="button">▶ DEVAM ET</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Mobil olmayan cihaz engelleme -->
+  <div id="desktopBlock" class="overlay-backdrop desktop-block hidden">
+    <div class="auth-card howto-card">
+      <div class="lobby-header">
+        <div style="font-size:44px">📱</div>
+        <h1 class="lobby-title">BU OYUN MOBİL İÇİN</h1>
+        <p class="lobby-subtitle">HexArena dokunmatik ekran için tasarlandı.<br/>Telefonundan veya tabletinden girip oyna.</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- İlk giriş öğretici / Nasıl Oynanır -->
+  <div id="howtoOverlay" class="overlay-backdrop howto-layer hidden">
+    <div class="auth-card howto-card">
+      <div class="lobby-header">
+        <div class="brand-badge">🎓 HEXARENA 3D</div>
+        <h1 class="lobby-title">NASIL OYNANIR?</h1>
+        <p class="lobby-subtitle">Her şey dokunmatik: sol çubuk + sağ butonlar</p>
+      </div>
+      <div class="howto-list">
+        <div class="howto-row"><span>🏃</span><div><b>Hareket:</b> sol çubuk &nbsp;·&nbsp; <b>Depar:</b> DEPAR butonunu basılı tut</div></div>
+        <div class="howto-row"><span>⚽</span><div><b>Şut:</b> ŞUT'u basılı tut (güç dolsun), bırakınca vur. <b>Köşe:</b> çubuğun yönü şutun kalenin hangi köşesine gideceğini seçer. ŞUT'u <b>sağa kaydırırsan</b> çok sert şut gider</div></div>
+        <div class="howto-row"><span>🌀</span><div><b>Plase:</b> ŞUT'u aşağı kaydır veya PLASE'yi basılı tutup bırak — falsoyla uzak direk</div></div>
+        <div class="howto-row"><span>🪂</span><div><b>Aşırtma:</b> ŞUT'u yukarı kaydır. <b>Havadan pas:</b> PAS'ı yukarı kaydır</div></div>
+        <div class="howto-row"><span>🎯</span><div><b>Pas:</b> PAS &nbsp;·&nbsp; <b>Ara pas:</b> ARA PAS (arkadaşının koşu yoluna pas atar)</div></div>
+        <div class="howto-row"><span>✨</span><div><b>Çalım:</b> çubuğa iki kez üst üste dokun — rakibini geç, top sendeyken basan oyuncu çalım atarsa müdahale boşalır</div></div>
+        <div class="howto-row"><span>🛡️</span><div><b>Savunma (BASKI):</b> basılı tut = baskı, dokun = müdahale, <b>yukarı kaydır = kayarak top alma</b></div></div>
+        <div class="howto-row"><span>⛶</span><div><b>Tam ekran:</b> ⛶ butonu (PC'de F11 de açar)</div></div>
+      </div>
+      <div class="pm-actions">
+        <button id="btnHowToPractice" type="button" class="btn-secondary">🎯 ANTRENMANDA DENE (2 ŞUT)</button>
+        <button id="btnHowToClose" type="button" class="btn-primary-cta">▶ ANLADIM, OYNA</button>
       </div>
     </div>
   </div>

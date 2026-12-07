@@ -169,6 +169,20 @@ const hud = new HUD({
     hud.showRoomLobby(null, null);
     game?.leaveMatch();
   },
+
+  onHowToOpen() {
+    hud.showHowTo(true);
+  },
+
+  onHowToSeen() {
+    try { localStorage.setItem('hexarena_seen_howto', '1'); } catch { /* yoksay */ }
+  },
+
+  onHowToPractice() {
+    try { localStorage.setItem('hexarena_seen_howto', '1'); } catch { /* yoksay */ }
+    netClient?.leaveRoom();
+    game?.startFreePlay({ ...hud.getSettings(), withDrill: true });
+  },
 });
 
 netClient = new NetClient({
@@ -224,6 +238,12 @@ game = new Game({
   hud.showHud(false);
   hud.showLobby(false);
   hud.showAuth(true);
+  // Dokunmatik olmayan cihazda (PC) oyun mobil için engellenir
+  hud.showDesktopBlockIfNeeded();
+  // İlk girişte öğretici ekranı bir kez göster
+  try {
+    if (!localStorage.getItem('hexarena_seen_howto')) hud.showHowTo(true);
+  } catch { /* yoksay */ }
   try {
     const me = await netClient.apiMe();
     if (me?.ok && me.user) {

@@ -31,7 +31,7 @@ function haptic(ms = 12) {
  *   C / V     Camera
  *
  * Mobile (#mobileControls):
- *   Attack  = ŞUT (swipe down=Plase, swipe up=Aşırtma), PLASE, PAS (swipe up=Yüksek), ARA PAS, DEPAR
+ *   Attack  = ŞUT (swipe down=Plase, swipe up=Aşırtma, swipe right=güç), PLASE, PAS (swipe up=Yüksek), ARA PAS, DEPAR
  *   Defense = MÜDAHALE (Kayma), BASKI, PRES, DEPAR
  */
 export class Controls {
@@ -70,6 +70,8 @@ export class Controls {
       throughPressed: false,
       loftPressed: false,
       chipPressed: false,
+      skillPressed: false,
+      powerPressed: false,
       finesseHeld: false,
       finesseJustPressed: false,
       finesseJustReleased: false,
@@ -91,6 +93,7 @@ export class Controls {
 
     // Touch floating stick
     this._stickPointerId = null;
+    this._lastStickTapMs = 0;
     this._stickOriginX = 0;
     this._stickOriginY = 0;
     this._touchMoveX = 0;
@@ -98,6 +101,7 @@ export class Controls {
 
     // Touch PES buttons
     this._shootPointerId = null;
+    this._shootStartX = 0;
     this._shootStartY = 0;
     this._shootSwiped = false;
     this._touchShootHeld = false;
@@ -175,9 +179,8 @@ export class Controls {
 
   _syncTouchVisibility() {
     if (!this.mobileRoot) return;
-    const shouldShow =
-      this.enabled &&
-      (this.touchMode === 'on' || (this.touchMode === 'auto' && this._isTouchDevice));
+    // Oyun yalnızca mobil düzendedir: maçta dokunmatik arayüz her zaman görünür.
+    const shouldShow = this.enabled && this.touchMode !== 'off';
     if (this._touchVisible === shouldShow) return;
     this._touchVisible = shouldShow;
     this.mobileRoot.classList.toggle('hidden', !shouldShow);
@@ -208,7 +211,7 @@ export class Controls {
       d.btnFinesse?.classList.add('hidden');
       d.btnThrough?.classList.add('hidden');
     } else {
-      // Attack: ŞUT (swipe down=Plase, swipe up=Aşırtma), PLASE, PAS (swipe up=Yüksek), ARA PAS, DEPAR
+      // Attack: ŞUT (swipe down=Plase, swipe up=Aşırtma, swipe right=güç), PLASE, PAS (swipe up=Yüksek), ARA PAS, DEPAR
       setBtn(d.btnShoot, '⚽', 'ŞUT');
       setBtn(d.btnFinesse, '🌀', 'PLASE');
       setBtn(d.btnPass, '🎯', 'PAS');
@@ -254,6 +257,8 @@ export class Controls {
     this.state.throughPressed = false;
     this.state.loftPressed = false;
     this.state.chipPressed = false;
+    this.state.skillPressed = false;
+    this.state.powerPressed = false;
     this.state.finesseHeld = false;
     this.state.finesseJustPressed = false;
     this.state.finesseJustReleased = false;
@@ -278,7 +283,8 @@ export class Controls {
         return;
       }
 
-      if (!this.enabled) return;
+      // PC kontrolleri kaldırıldı: oyun yalnızca dokunmatiktir.
+      return;
 
       if (code === 'KeyC' || code === 'KeyV') {
         if (!ev.repeat) this.onCameraToggle?.();
@@ -340,7 +346,7 @@ export class Controls {
     };
 
     this._onPointerMove = (ev) => {
-      if (ev.pointerType !== 'mouse') return;
+      return; // PC fare nişanı kaldırıldı (nişan = çubuk yönü)
       const rect = this.canvas.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return;
       this._mouseNdcX = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
@@ -349,7 +355,7 @@ export class Controls {
     };
 
     this._onCanvasPointerDown = (ev) => {
-      if (!this.enabled || ev.pointerType !== 'mouse') return;
+      return; // PC fare kontrolleri kaldırıldı; giriş yalnızca dokunmatik buton/çubuktan
       unlockAudio();
 
       if (ev.button === 0) {
@@ -368,6 +374,7 @@ export class Controls {
     };
 
     this._onWindowPointerUp = (ev) => {
+      if (ev.pointerType === 'mouse') return;
       if (ev.pointerType === 'mouse') {
         if (ev.button === 0 && this._mouseShootHeld) {
           this._mouseShootHeld = false;
@@ -406,8 +413,12 @@ export class Controls {
     if (!d.leftZone) return;
 
     d.leftZone.addEventListener('pointerdown', (ev) => {
-      if (!this.enabled || this._stickPointerId !== null) return;
+      if (!this.enabled || this._stickPointerId !== null || ev.pointerType === 'mouse') return;
       ev.preventDefault();
+      // Çubuğa iki kez üst üste dokun = çalım
+      const nowMs = performance.now();
+      if (nowMs - this._lastStickTapMs < 300) this.state.skillPressed = true;
+      this._lastStickTapMs = nowMs;
       unlockAudio();
       this._stickPointerId = ev.pointerId;
       this._stickOriginX = ev.clientX;
@@ -420,7 +431,7 @@ export class Controls {
       if (ev.pointerId === this._stickPointerId) {
         this._updateStick(ev.clientX, ev.clientY);
       } else if (ev.pointerId === this._shootPointerId) {
-        // ŞUT swipe: down = Plase (Finesse), up = Aşırtma (Chip)
+        // ŞUT swipe: down = Plase (Finesse), up = Aşırtma (Chip), right = güç şutu
         if (ev.clientY - this._shootStartY > 36 && this._shootSwiped !== 'down') {
           this._shootSwiped = 'down';
           this.state.finesseJustPressed = true;
@@ -429,7 +440,10 @@ export class Controls {
         } else if (this._shootStartY - ev.clientY > 36 && this._shootSwiped !== 'up') {
           this._shootSwiped = 'up';
           this.state.chipPressed = true;
-          this.state.loftPressed = true;
+          haptic(18);
+        } else if (ev.clientX - this._shootStartX > 36 && this._shootSwiped !== 'right') {
+          this._shootSwiped = 'right';
+          this.state.powerPressed = true;
           haptic(18);
         }
       } else if (ev.pointerId === this._passPointerId) {
@@ -445,11 +459,12 @@ export class Controls {
 
     // PES button diamond
     d.btnShoot?.addEventListener('pointerdown', (ev) => {
-      if (!this.enabled) return;
+      if (!this.enabled || ev.pointerType === 'mouse') return;
       ev.preventDefault();
       unlockAudio();
       this._shootPointerId = ev.pointerId;
       this._shootStartY = ev.clientY;
+      this._shootStartX = ev.clientX;
       this._shootSwiped = '';
       this._touchShootHeld = true;
       this.state.shootJustPressed = true;
@@ -458,7 +473,7 @@ export class Controls {
     }, { passive: false });
 
     d.btnFinesse?.addEventListener('pointerdown', (ev) => {
-      if (!this.enabled || this.possessionMode === 'defense') return;
+      if (!this.enabled || this.possessionMode === 'defense' || ev.pointerType === 'mouse') return;
       ev.preventDefault();
       unlockAudio();
       this._finessePointerId = ev.pointerId;
@@ -470,7 +485,7 @@ export class Controls {
     }, { passive: false });
 
     d.btnPass?.addEventListener('pointerdown', (ev) => {
-      if (!this.enabled) return;
+      if (!this.enabled || ev.pointerType === 'mouse') return;
       ev.preventDefault();
       unlockAudio();
       this._passPointerId = ev.pointerId;
@@ -483,7 +498,7 @@ export class Controls {
     }, { passive: false });
 
     d.btnThrough?.addEventListener('pointerdown', (ev) => {
-      if (!this.enabled) return;
+      if (!this.enabled || ev.pointerType === 'mouse') return;
       ev.preventDefault();
       unlockAudio();
       this._throughPointerId = ev.pointerId;
@@ -494,7 +509,7 @@ export class Controls {
     }, { passive: false });
 
     d.btnSprint?.addEventListener('pointerdown', (ev) => {
-      if (!this.enabled) return;
+      if (!this.enabled || ev.pointerType === 'mouse') return;
       ev.preventDefault();
       unlockAudio();
       this._sprintPointerId = ev.pointerId;
@@ -530,6 +545,7 @@ export class Controls {
       this._dom.btnShoot?.classList.remove('active');
       const swiped = this._shootSwiped;
       this._shootSwiped = '';
+      this._shootStartX = 0;
       if (swiped === 'down' && this._touchFinesseHeld === false) {
         this.state.finesseHeld = false;
         this.state.finesseJustReleased = true;
@@ -602,22 +618,9 @@ export class Controls {
       return st;
     }
 
-    let kx = 0;
-    let kz = 0;
-    if (this._keys.has('KeyA')) kx -= 1;
-    if (this._keys.has('KeyD')) kx += 1;
-    if (this._keys.has('KeyW')) kz -= 1;
-    if (this._keys.has('KeyS')) kz += 1;
-    this._kbSprintHeld = this._keys.has('ShiftLeft') || this._keys.has('ShiftRight');
-
-    const kLen = Math.hypot(kx, kz);
-    if (kLen > 1) {
-      kx /= kLen;
-      kz /= kLen;
-    }
-
-    let mx = kx + this._touchMoveX;
-    let mz = kz + this._touchMoveZ;
+    // Yalnızca dokunmatik çubuk (PC klavye kaldırıldı)
+    let mx = this._touchMoveX;
+    let mz = this._touchMoveZ;
     const mLen = Math.hypot(mx, mz);
     if (mLen > 1) {
       mx /= mLen;
@@ -631,25 +634,15 @@ export class Controls {
       this._lastDirZ = mz / mLen;
     }
 
-    if (this._mouseActive && this.aimProjector && !this._touchVisible) {
-      const projected = this.aimProjector(this._mouseNdcX, this._mouseNdcY);
-      if (projected) {
-        st.aimX = projected.x;
-        st.aimZ = projected.z;
-        st.hasAim = true;
-      }
-    } else {
-      // Fare yoksa (mobil çubuk / klavye): nişan son hareket yönüdür ve
-      // fizik bunu kullanır; böylece şut köşesi çubuk yönüyle seçilir.
-      st.aimX = this._lastDirX;
-      st.aimZ = this._lastDirZ;
-      st.hasAim = true;
-    }
+    // Nişan = çubuk yönü (son hareket yönü); şut köşesi böyle seçilir.
+    st.aimX = this._lastDirX;
+    st.aimZ = this._lastDirZ;
+    st.hasAim = true;
 
-    st.shootHeld = this._kbShootHeld || this._mouseShootHeld || this._touchShootHeld;
-    st.pressHeld = this._kbPressHeld || this._mousePressHeld || this._touchPressHeld;
-    st.sprintHeld = this._kbSprintHeld || this._touchSprintHeld;
-    st.finesseHeld = this._kbFinesseHeld || this._touchFinesseHeld;
+    st.shootHeld = this._touchShootHeld;
+    st.pressHeld = this._touchPressHeld;
+    st.sprintHeld = this._touchSprintHeld;
+    st.finesseHeld = this._touchFinesseHeld || (this._shootPointerId !== null && this._shootSwiped === 'down');
 
     if (st.shootHeld && this.possessionMode === 'attack') {
       st.kickCharge = Math.min(1, st.kickCharge + dt / PHYSICS.KICK_CHARGE_TIME);
@@ -671,6 +664,8 @@ export class Controls {
     this.state.throughPressed = false;
     this.state.loftPressed = false;
     this.state.chipPressed = false;
+    this.state.skillPressed = false;
+    this.state.powerPressed = false;
     this.state.finesseJustPressed = false;
     this.state.finesseJustReleased = false;
   }

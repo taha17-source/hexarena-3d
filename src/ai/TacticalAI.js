@@ -17,6 +17,7 @@ const DIFFICULTY_CONFIGS = {
     sprintStaminaMin: 68,
     aimJitter: 0.18,
     chipChance: 0,
+    skillChance: 0,
   },
   normal: {
     key: 'normal',
@@ -28,6 +29,7 @@ const DIFFICULTY_CONFIGS = {
     sprintStaminaMin: 35,
     aimJitter: 0.07,
     chipChance: 0,
+    skillChance: 0.15,
   },
   legend: {
     key: 'legend',
@@ -39,6 +41,7 @@ const DIFFICULTY_CONFIGS = {
     sprintStaminaMin: 16,
     aimJitter: 0.015,
     chipChance: 0.30,
+    skillChance: 0.35,
   },
 };
 
@@ -82,6 +85,7 @@ function createBotState() {
       finesseJustPressed: false,
       finesseJustReleased: false,
       chipPressed: false,
+      skillPressed: false,
     },
   };
 }
@@ -125,6 +129,7 @@ export class TacticalAI {
       inp.finesseJustPressed = false;
       inp.finesseJustReleased = false;
       inp.chipPressed = false;
+      inp.skillPressed = false;
     }
   }
 
@@ -206,6 +211,7 @@ export class TacticalAI {
     inp.finesseJustPressed = false;
     inp.finesseJustReleased = false;
     inp.chipPressed = false;
+    inp.skillPressed = false;
 
     const cfg = this.config;
     const b = physics.ball;
@@ -435,6 +441,8 @@ export class TacticalAI {
       const progress = mate ? (mate.x - p.x) * atkSign : -999;
       const emergency = nearestOppDist < 1.7;
       if (mate && progress < -0.5 && !emergency) {
+        // Sıkışınca çalım atma şansı (basan oyuncuyu geçme denemesi)
+        if (Math.random() < cfg.skillChance) inp.skillPressed = true;
         // En iyi seçenek geriye pas: topu geri verme, baskıdan kaçıp sür.
         const awayX = p.x - nearestOppX;
         const awayZ = p.z - nearestOppZ;
@@ -558,11 +566,25 @@ export class TacticalAI {
         bs.targetZ = p.z; // Maintain current approximate lateral line
       }
 
+      // Takım hücumdayken herkes ileri geçsin: duruma göre pivot da atağa katılır
+      const carrierProg = carrier.x * atkSign; // >0 rakip yarı saha
+      const carrierIsGK = carrier.aiRole === 'GK' || carrier.isGK;
       if (bs.role === 'STRIKER') {
-        bs.targetX = Math.max(-PITCH.HALF_W + 4, Math.min(PITCH.HALF_W - 4, carrier.x + atkSign * 11.5));
+        let tx = carrier.x + atkSign * 11.5;
+        if (carrierIsGK) tx = atkSign > 0 ? Math.max(tx, atkSign * 6) : Math.min(tx, atkSign * 6);
+        bs.targetX = Math.max(-PITCH.HALF_W + 4, Math.min(PITCH.HALF_W - 4, tx));
         bs.sprint = Math.hypot(bs.targetX - p.x, bs.targetZ - p.z) > 4.0;
+      } else if (carrierProg > 12.0) {
+        // Final third: pivot da ceza sahası çevresine girsin, ters kanalda olsun
+        bs.targetX = Math.max(-PITCH.HALF_W + 4, Math.min(PITCH.HALF_W - 4, carrier.x + atkSign * 6.0));
+        bs.targetZ = carrier.z > 0 ? -6.5 : 6.5;
+        bs.sprint = Math.hypot(bs.targetX - p.x, bs.targetZ - p.z) > 5.0;
+      } else if (carrierProg > 2.0 || carrierIsGK) {
+        // Rakip yarı saha / kaleciden çıkış: pivot taşıyıcının yanında-ilerisinde
+        bs.targetX = Math.max(-PITCH.HALF_W + 4, Math.min(PITCH.HALF_W - 4, carrier.x + atkSign * 2.5));
+        bs.sprint = Math.hypot(bs.targetX - p.x, bs.targetZ - p.z) > 6.0;
       } else {
-        // PIVOT supports behind/beside carrier
+        // Kendi yarı saha: pivot geride destekte
         bs.targetX = Math.max(-PITCH.HALF_W + 6, Math.min(PITCH.HALF_W - 6, carrier.x - atkSign * 4.5));
         bs.sprint = false;
       }

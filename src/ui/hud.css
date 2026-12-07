@@ -811,6 +811,32 @@ body.is-fullscreen .fullscreen-global-btn {
 /* Savunmada tek ana buton BASKI: şut konumunda, büyük */
 .mobile-controls.mode-defense .mc-btn-pass { width: 80px; height: 80px; right: 4px; bottom: 4px; }
 
+/* Öğretici, antrenman paneli, mobil engelleme */
+html, body { overscroll-behavior: none; }
+.mobile-controls { touch-action: none; }
+.howto-layer { z-index: 80; }
+.desktop-block { z-index: 90; }
+.howto-card { max-width: 540px; }
+.howto-list { display: flex; flex-direction: column; gap: 9px; margin: 6px 0 14px; text-align: left; }
+.howto-row { display: flex; gap: 10px; align-items: flex-start; font-size: 13px; color: #e2e8f0; line-height: 1.45; }
+.howto-row > span { font-size: 17px; line-height: 1.25; }
+.howto-row b { color: var(--blue-bright); }
+.drill-panel {
+  position: absolute;
+  top: 66px;
+  left: max(12px, env(safe-area-inset-left));
+  z-index: 26;
+  background: var(--glass);
+  border: 1px solid var(--glass-border);
+  border-radius: 12px;
+  padding: 10px 12px;
+  backdrop-filter: blur(8px);
+  pointer-events: none;
+}
+.drill-head { font-size: 11px; font-weight: 800; color: var(--gold); letter-spacing: 0.06em; margin-bottom: 6px; }
+.drill-steps { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #cbd5e1; }
+.drill-step.done { color: #6ee7b7; text-decoration: line-through; }
+
 @media (max-width: 780px) {
   .lobby-main-grid { grid-template-columns: 1fr; }
   .controls-hint { display: none; }

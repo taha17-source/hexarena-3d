@@ -70,10 +70,7 @@ export class Game {
       onCameraToggle: () => this.cycleCameraMode(),
       onSettingsToggle: () => this.toggleSettings(),
     });
-    this.controls.setAimProjector((ndcX, ndcY) => {
-      const hp = this.physics.players[this.humanIndex];
-      return this.arena.projectAimFromNdc(ndcX, ndcY, hp.x, hp.z);
-    });
+    // PC fare nişanı kaldırıldı: nişan yalnızca çubuk yönüdür.
 
     // Match lifecycle state
     this.phase = 'lobby'; // 'lobby' | 'countdown' | 'playing' | 'goal' | 'golden_goal' | 'postmatch'
@@ -98,6 +95,7 @@ export class Game {
     this._accumulator = 0;
     this._netSendTimer = 0;
     this._hudSyncTimer = 0;
+    this._drill = null;
 
     // Pre-allocated scratch objects (ZERO per-frame GC allocations)
     this._perfObj = { fps: 60, frameMs: 16.6, pingMs: null, renderScale: this.renderScale.current };
@@ -125,6 +123,8 @@ export class Game {
         finesseJustPressed: false,
         finesseJustReleased: false,
         sprintHeld: false,
+        skillPressed: false,
+        powerPressed: false,
       };
     }
     this._tickInput = {
@@ -145,6 +145,8 @@ export class Game {
       finesseJustPressed: false,
       finesseJustReleased: false,
       sprintHeld: false,
+      skillPressed: false,
+      powerPressed: false,
     };
     this._netInputOut = {
       moveX: 0,
@@ -164,6 +166,8 @@ export class Game {
       finesseJustPressed: false,
       finesseJustReleased: false,
       sprintHeld: false,
+      skillPressed: false,
+      powerPressed: false,
     };
 
     // Wire physics event callbacks -> SFX, Arena VFX & HUD callouts
@@ -271,6 +275,17 @@ export class Game {
           p.hasBall = true;
         }
       },
+      onSkill: (ev) => {
+        this.arena.triggerKick(ev.x, ev.z, 0.4, ev.team, false);
+        if (this.phase === 'lobby') return;
+        Sfx.kick(0.35);
+      },
+      onSetPiece: (ev) => {
+        if (this.phase === 'lobby') return;
+        const label = ev.callType === 'corner' ? '🚩 KORNER!' : ev.callType === 'goal-kick' ? '🥅 Kale vuruşu' : 'TAÇ!';
+        this.hud?.showToast?.(label, 'info', 1800);
+        Sfx.whistle('kickoff');
+      },
     });
   }
 
@@ -337,6 +352,15 @@ export class Game {
 
     this.clockRemaining = 0;
     this.phase = 'playing';
+    if (opts.withDrill) {
+      let drillDone = false;
+      try { drillDone = localStorage.getItem('hexarena_drill_done') === '1'; } catch { drillDone = false; }
+      if (!drillDone) {
+        const hp0 = this.physics.players[0];
+        this._drill = { move: 0, lx: hp0.x, lz: hp0.z, chip: false };
+        this.hud?.showDrill?.();
+      }
+    }
     this.paused = false;
     this.controls.setEnabled(true);
 
@@ -418,6 +442,8 @@ export class Game {
     this.hud?.hideCountdown?.();
     this.hud?.hideGoalBanner?.();
     this.hud?.hidePostMatch?.();
+    this._drill = null;
+    this.hud?.hideDrill?.();
     this.hud?.showHud?.(false);
     this.hud?.showLobby?.(true);
   }
@@ -554,6 +580,8 @@ export class Game {
         dst.passPressed = Boolean(input.passPressed);
         dst.pressHeld = Boolean(input.pressHeld);
         dst.throughPressed = Boolean(input.throughPressed);
+        dst.skillPressed = Boolean(input.skillPressed);
+        dst.powerPressed = Boolean(input.powerPressed);
         dst.loftPressed = Boolean(input.loftPressed);
         dst.sprintHeld = Boolean(input.sprintHeld);
         break;
@@ -574,6 +602,8 @@ export class Game {
   }
 
   _beginCountdown() {
+    this._drill = null;
+    this.hud?.hideDrill?.();
     this.phase = 'countdown';
     this.countdownTimer = MATCH.COUNTDOWN_SEC;
     this.countdownStep = -1;
@@ -784,6 +814,8 @@ export class Game {
           this._netInputOut.throughPressed = st.throughPressed;
           this._netInputOut.loftPressed = st.loftPressed;
           this._netInputOut.chipPressed = st.chipPressed;
+          this._netInputOut.skillPressed = st.skillPressed;
+          this._netInputOut.powerPressed = st.powerPressed;
           this._netInputOut.finesseHeld = st.finesseHeld;
           this._netInputOut.finesseJustPressed = st.finesseJustPressed;
           this._netInputOut.finesseJustReleased = st.finesseJustReleased;
@@ -830,6 +862,8 @@ export class Game {
     ti.throughPressed = isFirstTick ? src.throughPressed : false;
     ti.loftPressed = isFirstTick ? src.loftPressed : false;
     ti.chipPressed = isFirstTick ? src.chipPressed : false;
+    ti.skillPressed = isFirstTick ? Boolean(src.skillPressed) : false;
+    ti.powerPressed = isFirstTick ? Boolean(src.powerPressed) : false;
     ti.finesseHeld = src.finesseHeld;
     ti.finesseJustPressed = isFirstTick ? src.finesseJustPressed : false;
     ti.finesseJustReleased = isFirstTick ? src.finesseJustReleased : false;
@@ -858,6 +892,8 @@ export class Game {
           ri.passPressed = false;
           ri.throughPressed = false;
           ri.loftPressed = false;
+          ri.skillPressed = false;
+          ri.powerPressed = false;
         }
       }
     }
@@ -937,6 +973,15 @@ export class Game {
   _syncHud(dt) {
     if (!this.hud) return;
 
+    // Antrenman görevi ilerlemesi (serbest oyunda ilk sefer)
+    if (this._drill) {
+      const hp = this.physics.players[this.humanIndex];
+      this._drill.move += Math.hypot(hp.x - this._drill.lx, hp.z - this._drill.lz);
+      this._drill.lx = hp.x;
+      this._drill.lz = hp.z;
+      if (this.physics.ball.shotStyle === 'chip') this._drill.chip = true;
+    }
+
     // Meters (dirty-checked inside HUD)
     if (this.phase !== 'lobby') {
       const hp = this.physics.players[this.humanIndex];
@@ -955,6 +1000,23 @@ export class Game {
       this.hud.updatePerf?.(this._perfObj);
 
       this._syncClockHud(false);
+
+      if (this._drill) {
+        const hp2 = this.physics.players[this.humanIndex];
+        const steps = [
+          { label: '🏃 Hareket et (3m)', done: this._drill.move >= 3 },
+          { label: '⚽ Şut çek ×2', done: hp2.stats.shots >= 2 },
+          { label: '🎯 Pas ver', done: hp2.stats.passes >= 1 },
+          { label: '🪂 Aşırtma dene (kaleye yakın)', done: this._drill.chip },
+        ];
+        this.hud?.updateDrill?.(steps);
+        if (steps.every((s) => s.done)) {
+          this._drill = null;
+          this.hud?.hideDrill?.();
+          this.hud?.showToast?.('✅ Antrenman görevi bitti! Artık her şeyi biliyorsun.', 'success', 3200);
+          try { localStorage.setItem('hexarena_drill_done', '1'); } catch { /* yoksay */ }
+        }
+      }
     }
   }
 

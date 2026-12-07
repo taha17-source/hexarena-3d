@@ -109,6 +109,13 @@ export class HUD {
       btnFullscreenGlobal: $('btnFullscreenGlobal'),
       btnFullscreenGlobalIcon: $('btnFullscreenGlobalIcon'),
       btnSettings: $('btnSettings'),
+      btnHowTo: $('btnHowTo'),
+      howtoOverlay: $('howtoOverlay'),
+      btnHowToClose: $('btnHowToClose'),
+      btnHowToPractice: $('btnHowToPractice'),
+      drillPanel: $('drillPanel'),
+      drillSteps: $('drillSteps'),
+      desktopBlock: $('desktopBlock'),
 
       toastArea: $('toastArea'),
       countdownOverlay: $('countdownOverlay'),
@@ -257,13 +264,13 @@ export class HUD {
     const el = this._el.controlsHint;
     if (!el) return;
     el.innerHTML =
-      '<span><b>WASD</b> Hareket</span>' +
-      '<span><b>Sol Tık/Space</b> Şut/Kayma</span>' +
-      '<span><b>Q</b> Plase</span>' +
-      '<span><b>F</b> Aşırtma</span>' +
-      '<span><b>Sağ Tık</b> Pas/Baskı</span>' +
-      '<span><b>E</b> Ara Pas</span>' +
-      '<span><b>Shift</b> Depar</span>';
+      '<span><b>Çubuk</b> Hareket</span>' +
+      '<span><b>ŞUT ↑</b> Aşırtma</span>' +
+      '<span><b>ŞUT →</b> Sert şut</span>' +
+      '<span><b>ŞUT ↓</b> Plase</span>' +
+      '<span><b>PAS ↑</b> Havadan pas</span>' +
+      '<span><b>2× dokun</b> Çalım</span>' +
+      '<span><b>BASKI ↑</b> Kayma</span>';
   }
 
   _updatePref(key, value) {
@@ -510,6 +517,25 @@ export class HUD {
       this.hidePostMatch();
       this.handlers.onBackToLobby?.();
     });
+
+    e.btnHowTo?.addEventListener('click', () => {
+      unlockAudio();
+      Sfx.click();
+      this.handlers.onHowToOpen?.();
+    });
+
+    e.btnHowToClose?.addEventListener('click', () => {
+      Sfx.click();
+      this.showHowTo(false);
+      this.handlers.onHowToSeen?.();
+    });
+
+    e.btnHowToPractice?.addEventListener('click', () => {
+      unlockAudio();
+      Sfx.click();
+      this.showHowTo(false);
+      this.handlers.onHowToPractice?.();
+    });
   }
 
   _initFullscreen() {
@@ -594,6 +620,42 @@ export class HUD {
     if (!btn) return;
     const hudVisible = this._el.hud ? !this._el.hud.classList.contains('hidden') : false;
     btn.classList.toggle('hidden', hudVisible || this._globalFullscreenHidden || isFullscreen());
+  }
+
+  showHowTo(visible) {
+    this._el.howtoOverlay?.classList.toggle('hidden', !visible);
+  }
+
+  showDrill() {
+    this._drillHtml = '';
+    this._el.drillPanel?.classList.remove('hidden');
+  }
+
+  hideDrill() {
+    this._el.drillPanel?.classList.add('hidden');
+  }
+
+  updateDrill(steps) {
+    if (!this._el.drillPanel || !this._el.drillSteps || !Array.isArray(steps)) return;
+    const html = steps
+      .map((s) => `<div class="drill-step${s.done ? ' done' : ''}">${s.done ? '✅' : '⬜'} ${this._esc(s.label)}</div>`)
+      .join('');
+    if (html !== this._drillHtml) {
+      this._drillHtml = html;
+      this._el.drillSteps.innerHTML = html;
+    }
+    if (this._el.drillPanel.classList.contains('hidden')) {
+      this._el.drillPanel.classList.remove('hidden');
+    }
+  }
+
+  showDesktopBlockIfNeeded() {
+    const coarse = typeof window !== 'undefined' && window.matchMedia
+      && window.matchMedia('(pointer: coarse)').matches;
+    const touchPoints = typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0;
+    if (!coarse && !touchPoints) {
+      this._el.desktopBlock?.classList.remove('hidden');
+    }
   }
 
   showAuth(visible) {
