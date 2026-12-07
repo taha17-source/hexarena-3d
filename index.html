@@ -77,14 +77,6 @@
       <div id="drillSteps" class="drill-steps"></div>
     </div>
 
-    <div id="practicePanel" class="drill-panel hidden" style="pointer-events:auto;top:auto;bottom:118px">
-      <div class="drill-head" id="practiceInfo">🎯 ANTRENMAN</div>
-      <div class="pm-actions">
-        <button id="btnPracticeNext" type="button" class="btn-secondary btn-sm">⏭ Sonraki</button>
-        <button id="btnPracticeExit" type="button" class="btn-danger btn-sm">🚪 Çıkış</button>
-      </div>
-    </div>
-
     <div id="toastArea" class="toast-area" aria-live="polite"></div>
 
     <div id="countdownOverlay" class="countdown-overlay hidden">
@@ -428,6 +420,15 @@
         <button id="btnHowToPractice" type="button" class="btn-secondary">🎯 ANTRENMANDA DENE (2 ŞUT)</button>
         <button id="btnHowToClose" type="button" class="btn-primary-cta">▶ ANLADIM, OYNA</button>
       </div>
+    </div>
+  </div>
+
+  <!-- Antrenman paneli (HUD dışında: mobil çubuk tıklamaları yutmasın) -->
+  <div id="practicePanel" class="drill-panel hidden" style="position:fixed;left:max(12px, env(safe-area-inset-left));bottom:118px;pointer-events:auto">
+    <div class="drill-head" id="practiceInfo">🎯 ANTRENMAN</div>
+    <div class="pm-actions">
+      <button id="btnPracticeNext" type="button" class="btn-secondary btn-sm">⏭ Sonraki</button>
+      <button id="btnPracticeExit" type="button" class="btn-danger btn-sm">🚪 Çıkış</button>
     </div>
   </div>
 

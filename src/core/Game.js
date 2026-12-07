@@ -816,7 +816,7 @@ export class Game {
   }
 
   onSettingsOverlayChanged(isOpen) {
-    if (!this.isOnline && this.phase !== 'lobby' && this.phase !== 'postmatch') {
+    if (!this.isOnline && this.phase !== 'lobby' && this.phase !== 'postmatch' && this.phase !== 'restart') {
       this.paused = Boolean(isOpen);
       this.controls.setEnabled(!isOpen && (this.phase === 'playing' || this.phase === 'golden_goal'));
     } else {
@@ -887,6 +887,7 @@ export class Game {
     this._fkAim = null;
     this.arena.setFreeKickCamera(0, 0, 1, false);
     this.arena.setFkArc(null, 0);
+    this.arena.setFkGkLine?.(0, 0, 0, 0, false);
     this.hud?.showFkAim?.(false);
   }
 
@@ -926,6 +927,7 @@ export class Game {
   _fkPointerUp(ev) {
     const a = this._fkAim;
     if (!a || ev.pointerId !== a.dragId) return;
+    if (this.paused) { a.dragId = null; return; }
     // Bırakınca ateşlenmez: ŞUT tuşuna basınca çizilen hat şuta döner
     a.dragId = null;
   }
@@ -1023,15 +1025,17 @@ export class Game {
           tx /= tl; tz /= tl;
           const dot = dirX * tx + dirZ * tz;
           if (dot > 0.55) {
-            const w = 0.4 * Math.min(1, (dot - 0.55) / 0.45);
+            // Falso (curve) bilinçliyse asist geri çekilir
+            const curveScale = 1 - Math.min(1, Math.abs(a.curve || 0) / 12.5) * 0.7;
+            const w = 0.4 * Math.min(1, (dot - 0.55) / 0.45) * curveScale;
             yaw = Math.atan2(dirZ * (1 - w) + tz * w, dirX * (1 - w) + tx * w);
           }
         }
       }
     }
     const ok = this.physics.executeFreeKick(p, Math.cos(yaw), Math.sin(yaw), speed, vy, a.curve || 0);
-    this._endFkAim();
     if (ok) {
+      this._endFkAim();
       this.phase = this._preRestartPhase === 'golden_goal' ? 'golden_goal' : 'playing';
       this.controls.setEnabled(true);
       this._syncClockHud(true);
@@ -1107,6 +1111,7 @@ export class Game {
   }
 
   _handleGoalScored(ev) {
+    this.controls.consumeFrameEvents();
     this.arena.triggerGoal(ev.team, ev.x, ev.y, ev.z);
     if (this.phase === 'lobby') {
       // Quick kickoff reset during lobby demo
@@ -1445,7 +1450,7 @@ export class Game {
       if (this.restartTimer <= 0) {
         this._endFkAim();
         this.phase = this._preRestartPhase === 'golden_goal' ? 'golden_goal' : 'playing';
-        this.controls.setEnabled(true);
+        this.controls.setEnabled(!this.paused);
         this._syncClockHud(true);
       }
       return;
@@ -1576,6 +1581,10 @@ export class Game {
   destroy() {
     this.stop();
     this._disposeViewport?.();
+    this.canvas?.removeEventListener('pointerdown', this._onFkDown);
+    window.removeEventListener('pointermove', this._onFkMove);
+    window.removeEventListener('pointerup', this._onFkUp);
+    window.removeEventListener('pointercancel', this._onFkUp);
     this.controls.destroy();
     this.arena.destroy();
   }
