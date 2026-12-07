@@ -1287,8 +1287,8 @@ export class Arena3D {
       const dl = Math.hypot(dx, dz) || 1;
       dx /= dl;
       dz /= dl;
-      this._camTarget.set(humanP.x - dx * 4.2, 2.3, humanP.z - dz * 4.2);
-      this._camLook.set(humanP.x + dx * 10, 1.2, humanP.z + dz * 10);
+      this._camTarget.set(humanP.x - dx * 10.5, 4.8, humanP.z - dz * 10.5);
+      this._camLook.set(humanP.x + dx * 16, 0.8, humanP.z + dz * 16);
     } else if (this.cameraMode === 'top') {
       this._camTarget.set(focusX * 0.45, 36.0, focusZ * 0.35 + 10.5);
       this._camLook.set(focusX * 0.45, 0, focusZ * 0.35);
@@ -1303,7 +1303,7 @@ export class Arena3D {
 
     // Dikey ekranda kamerayı geri çek (kenarlar+arkadaşlar görünsün)
     const aspect = this._aspect || (this.camera.aspect || 1.6);
-    if (aspect < 1.25) {
+    if (aspect < 1.25 && !this._fkCamOn && !this._gkCamOn) {
       const pull = Math.min(1.85, 1.25 / Math.max(0.45, aspect));
       this._camTarget.x = this._camLook.x + (this._camTarget.x - this._camLook.x) * pull;
       this._camTarget.y = this._camLook.y + (this._camTarget.y - this._camLook.y) * pull;
