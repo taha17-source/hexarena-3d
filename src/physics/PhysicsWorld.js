@@ -888,6 +888,8 @@ export class PhysicsWorld {
       kx = dx / len;
       kz = dz / len;
       speed = Math.max(PHYSICS.PASS_MIN_SPEED, Math.min(PHYSICS.PASS_MAX_SPEED, 11.0 + len * 0.42));
+      // İnsan oyuncu: pas yönü tamamen çubuk yönü (asist sapması yok)
+      if (p.isHuman) { const al = Math.hypot(p.aimX, p.aimZ) || 1; kx = p.aimX / al; kz = p.aimZ / al; }
       p.facingX = kx;
       p.facingZ = kz;
     }
@@ -907,6 +909,7 @@ export class PhysicsWorld {
       kx = dx / len;
       kz = dz / len;
       speed = Math.max(PHYSICS.PASS_MIN_SPEED + 1.5, Math.min(PHYSICS.PASS_MAX_SPEED + 1.5, 12.0 + len * 0.44));
+      if (p.isHuman) { const al = Math.hypot(p.aimX, p.aimZ) || 1; kx = p.aimX / al; kz = p.aimZ / al; }
       p.facingX = kx;
       p.facingZ = kz;
     }
@@ -926,6 +929,7 @@ export class PhysicsWorld {
       kx = dx / len;
       kz = dz / len;
       speed = Math.max(15.0, Math.min(26.0, 12.5 + len * 0.45));
+      if (p.isHuman) { const al = Math.hypot(p.aimX, p.aimZ) || 1; kx = p.aimX / al; kz = p.aimZ / al; }
       p.facingX = kx;
       p.facingZ = kz;
     }
@@ -966,6 +970,7 @@ export class PhysicsWorld {
       kx = dx / len;
       kz = dz / len;
       speed = Math.max(14.0, Math.min(24.0, 11.5 + len * 0.42));
+      if (p.isHuman) { const al = Math.hypot(p.aimX, p.aimZ) || 1; kx = p.aimX / al; kz = p.aimZ / al; }
       p.facingX = kx;
       p.facingZ = kz;
     }
@@ -1009,12 +1014,18 @@ export class PhysicsWorld {
       const goalDirX = gx / gLen;
       const goalDirZ = gz / gLen;
 
-      // Oyuncunun nişanı baskın: kalenin istediği köşesine şut atılabilir.
-      kx = p.aimX * 0.72 + goalDirX * 0.28;
-      kz = p.aimZ * 0.72 + goalDirZ * 0.28;
-      const len = Math.hypot(kx, kz) || 1;
-      kx /= len;
-      kz /= len;
+      if (p.isHuman) {
+        // İnsan: şut tamamen çubuk yönüne (köşe çubukla seçilir, asist yok)
+        const al = Math.hypot(p.aimX, p.aimZ) || 1;
+        kx = p.aimX / al;
+        kz = p.aimZ / al;
+      } else {
+        kx = p.aimX * 0.72 + goalDirX * 0.28;
+        kz = p.aimZ * 0.72 + goalDirZ * 0.28;
+        const len = Math.hypot(kx, kz) || 1;
+        kx /= len;
+        kz /= len;
+      }
     }
 
     p.facingX = kx;
@@ -1040,8 +1051,17 @@ export class PhysicsWorld {
     // Rotate the aim line away from goal centre so the shot starts wide of the post
     const outSign = (gz >= 0 ? 1 : -1) * attackSign;
     const angle = Math.atan2(gz, gx) + outSign * (16 * Math.PI / 180);
-    const kx = Math.cos(angle);
-    const kz = Math.sin(angle);
+    let kx = Math.cos(angle);
+    let kz = Math.sin(angle);
+    if (p.isHuman) {
+      // İnsan: başlangıç yönü çubuk yönüyle yarı yarıya harmanlanır, falso köşeyi seçer
+      const al = Math.hypot(p.aimX, p.aimZ) || 1;
+      kx = kx * 0.5 + (p.aimX / al) * 0.5;
+      kz = kz * 0.5 + (p.aimZ / al) * 0.5;
+      const bl = Math.hypot(kx, kz) || 1;
+      kx /= bl;
+      kz /= bl;
+    }
 
     // Magnus spin bends the flight back toward the goal mouth
     const perpX = -kz;
