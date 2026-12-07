@@ -950,8 +950,8 @@ export class PhysicsWorld {
       const len = Math.hypot(dx, dz) || 1;
       const kx = dx / len;
       const kz = dz / len;
-      const speed = 12.5 + c * 5.0;               // calibrated 12.5 .. 17.5 m/s
-      const vy = PHYSICS.CHIP_SHOT_VY + c * 1.6;  // 8.8 .. 10.4 m/s lift
+      const speed = 15.5 + c * 7.0;               // şut gücüne bağlı: 15.5 .. 22.5 m/s
+      const vy = 9.2 + c * 2.8;                   // 9.2 .. 12.0 m/s lift (hemen düşmez)
       p.facingX = kx;
       p.facingZ = kz;
       this._releaseBall(p, kx, kz, speed, vy, 0, -1, false, true, 'chip');
