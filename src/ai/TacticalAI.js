@@ -332,27 +332,35 @@ export class TacticalAI {
         if (od < nearestOppD) nearestOppD = od;
       }
       if (bs.dribbleTimer > 0.35 || nearestOppD < 2.4) {
-        // 1) Lane'i açık en yakın saha arkadaşı -> yerden güvenli pas
+        // 1) En uygun arkadaş: lane'i temiz ve başı en boş olan (rakibe değil bize)
         let safeIdx = -1;
-        let safeD = 1e9;
+        let safeScore = -1e9;
+        let safeLen = 0;
         for (let i = 0; i < 6; i++) {
           const m = physics.players[i];
           if (!m.active || m.team !== p.team || m.isGK || i === p.index) continue;
           const md = Math.hypot(m.x - p.x, m.z - p.z);
-          if (md < 3.0 || md > 15.0) continue;
-          if (md < safeD && this._isPassLaneClear(physics, { x: p.x, z: p.z }, { x: m.x, z: m.z })) {
-            safeD = md;
-            safeIdx = i;
+          if (md < 3.0) continue;
+          if (!this._isPassLaneClear(physics, { x: p.x, z: p.z }, { x: m.x, z: m.z })) continue;
+          let openness = 8;
+          for (let j = 0; j < 6; j++) {
+            const op = physics.players[j];
+            if (!op.active || op.team === p.team) continue;
+            const od = Math.hypot(op.x - m.x, op.z - m.z);
+            if (od < openness) openness = od;
           }
+          const score = openness * 2.0 - md * 0.12 + (m.x - p.x) * atkSign * 0.05;
+          if (score > safeScore) { safeScore = score; safeIdx = i; safeLen = md; }
         }
         if (safeIdx >= 0) {
           const mate = physics.players[safeIdx];
           const dx = mate.x - p.x;
           const dz = mate.z - p.z;
-          const len = Math.hypot(dx, dz) || 1;
+          const len = Math.hypot(dx, dz) || safeLen || 1;
           bs.aimX = dx / len;
           bs.aimZ = dz / len;
-          inp.passPressed = true;
+          if (len > 20) inp.loftPressed = true;
+          else inp.passPressed = true;
         } else {
           const mateIdx = this._findBestOpenMate(physics, p, atkSign);
           if (mateIdx >= 0) {
@@ -647,12 +655,29 @@ export class TacticalAI {
           bs.sprint = Math.hypot(bs.targetX - p.x, bs.targetZ - p.z) > 2.2;
           bs.pressHeld = false;
         }
-      } else if (b.carrierIndex === -1 && Math.abs(b.x - ownGoalX) < 8.0 && Math.abs(b.z) < 7.0) {
-        // Ceza sahası önünde boş top: saldıranlardan önce al ve uzaklaştır
-        bs.targetX = predX;
-        bs.targetZ = predZ;
-        bs.sprint = true;
-        bs.pressHeld = false;
+      } else if (b.carrierIndex === -1 && Math.abs(b.x - ownGoalX) < 14.0) {
+        // Boş top (kimse sahip değilken): çıkıp al ve uzaklaştır.
+        // Takım arkadaşı veya rakip topa daha yakınsa çizgide kal.
+        const myD = Math.hypot(predX - p.x, predZ - p.z);
+        let canClaim = true;
+        for (let i = 0; i < 6; i++) {
+          const op = physics.players[i];
+          if (!op.active || i === p.index) continue;
+          const od = Math.hypot(predX - op.x, predZ - op.z);
+          if (op.team === p.team && od < myD - 1.0) { canClaim = false; break; }
+          if (op.team !== p.team && od < myD - 2.0) { canClaim = false; break; }
+        }
+        if (canClaim) {
+          bs.targetX = predX;
+          bs.targetZ = predZ;
+          bs.sprint = true;
+          bs.pressHeld = false;
+        } else {
+          bs.targetX = ownGoalX + atkSign * 2.4;
+          bs.targetZ = Math.max(-3.1, Math.min(3.1, b.z * 0.35));
+          bs.sprint = Math.hypot(bs.targetX - p.x, bs.targetZ - p.z) > 2.2;
+          bs.pressHeld = false;
+        }
       } else {
         // Default sweep
         bs.targetX = ownGoalX + atkSign * 2.4;
