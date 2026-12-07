@@ -980,21 +980,39 @@ export class PhysicsWorld {
   }
 
   _executeSkill(p) {
-    // Çalım: hareket yönüne ani patlama + kısa dürtme koruması (top bizde kalır)
+    // Çalım (sharp touch): top ileri dürtülür, oyuncu patlamayla peşinden gider
     const inp = this.inputs[p.index];
     const mLen = Math.hypot(inp.moveX, inp.moveZ);
     let dirX = p.facingX;
     let dirZ = p.facingZ;
     if (mLen > 0.1) { dirX = inp.moveX / mLen; dirZ = inp.moveZ / mLen; }
-    // Sprintte çalım = topu öne sürme patlaması (daha sert)
-    const burst = inp.sprintHeld ? 10.5 : 7.5;
+    const sprinting = Boolean(inp.sprintHeld);
+    const b = this.ball;
+    // Topu öne sür: rakip araya girerse top onundur (risk hareketin parçası)
+    const spawnDist = p.r + b.r + 0.14;
+    b.carrierIndex = -1;
+    p.hasBall = false;
+    b.x = p.x + dirX * spawnDist;
+    b.z = p.z + dirZ * spawnDist;
+    b.y = 0;
+    const knock = sprinting ? 13.0 : 11.0;
+    b.vx = dirX * knock + p.vx * 0.25;
+    b.vz = dirZ * knock + p.vz * 0.25;
+    b.vy = 0;
+    b.spinY = 0;
+    b.shotStyle = '';
+    b.lastPassTeam = p.team; // kendi vuruşun: ilk kontrolde takılma
+    this.intendedReceiverIndex = p.index;
+    p.chaseBallTimer = 1.2;
+    p.trapLockTimer = 0.28; // top öne gitsin, aynı karede geri tutulmasın
+    // Oyuncu patlaması
+    const burst = sprinting ? 12.5 : 10.0;
     p.vx += dirX * burst;
     p.vz += dirZ * burst;
-    p.skillTimer = inp.sprintHeld ? 0.3 : 0.22;
+    p.skillTimer = sprinting ? 0.38 : 0.3;
     p.skillCooldown = 1.1;
     p.stamina = Math.max(0, p.stamina - 12);
     if (p.stamina <= 0) p.sprintExhausted = true;
-    p.contestCooldown = Math.max(p.contestCooldown, 0.45);
     p.kickAnim = 1.0;
     this._emit('onSkill', p.x, 0.3, p.z, 0.4, 0, p.team, p.index, -1, false, false, false);
   }
@@ -1169,7 +1187,7 @@ export class PhysicsWorld {
           maxSpd *= PHYSICS.PLAYER_SPRINT_MULT;
         }
         if (jockeying) maxSpd *= 0.84;
-        if (p.skillTimer > 0) maxSpd += 5.5; // çalım patlaması hız tavanını aşar
+        if (p.skillTimer > 0) maxSpd += 7.0; // çalım patlaması hız tavanını aşar
         const spd = Math.hypot(p.vx, p.vz);
         if (spd > maxSpd) {
           const s = maxSpd / spd;

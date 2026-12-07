@@ -262,18 +262,18 @@ body.is-fullscreen .fullscreen-global-btn {
   display: flex;
   align-items: center;
   gap: 14px;
-  padding: 8px 14px;
-  border-radius: 14px;
+  padding: 6px 10px;
+  border-radius: 12px;
   background: rgba(7, 11, 20, 0.78);
   border: 1px solid rgba(148, 163, 184, 0.2);
   backdrop-filter: blur(8px);
 }
 
-.meter-group { width: 120px; }
+.meter-group { width: 104px; }
 .meter-head {
   display: flex;
   justify-content: space-between;
-  font-size: 10px;
+  font-size: 9px;
   font-weight: 700;
   color: #cbd5e1;
   margin-bottom: 4px;
@@ -889,5 +889,5 @@ html, body { overscroll-behavior: none; }
   .lobby-main-grid { grid-template-columns: 1fr; }
   .controls-hint { display: none; }
   .player-meter-bar { padding: 6px 10px; gap: 10px; }
-  .meter-group { width: 98px; }
+  .meter-group { width: 88px; }
 }

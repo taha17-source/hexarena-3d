@@ -819,9 +819,9 @@ export class Game {
     // Update controls once per render frame
     this.controls.update(dt);
 
-    // Update lifecycle timers
+    // Update lifecycle timers (gerçek süreyle: düşük FPS'de geri sayım takılı kalmasın)
     if (!this.paused) {
-      this._updatePhaseTimers(dt);
+      this._updatePhaseTimers(Math.min(rawDt, 0.25));
     }
 
     // Physics fixed-step accumulator (120Hz)

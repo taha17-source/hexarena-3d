@@ -318,21 +318,53 @@ export class TacticalAI {
       bs.sprint = false;
       bs.pressHeld = false;
 
-      if (bs.dribbleTimer > 0.35) {
-        const mateIdx = this._findBestOpenMate(physics, p, atkSign);
-        if (mateIdx >= 0) {
-          const mate = physics.players[mateIdx];
+      // Dağıtım: baskı varsa hemen, yoksa kısa bekle. Önce güvenli kısa pas (rakibe değil bize).
+      let nearestOppD = 1e9;
+      for (let i = 0; i < 6; i++) {
+        const op = physics.players[i];
+        if (!op.active || op.team === p.team) continue;
+        const od = Math.hypot(op.x - p.x, op.z - p.z);
+        if (od < nearestOppD) nearestOppD = od;
+      }
+      if (bs.dribbleTimer > 0.35 || nearestOppD < 2.4) {
+        // 1) Lane'i açık en yakın saha arkadaşı -> yerden güvenli pas
+        let safeIdx = -1;
+        let safeD = 1e9;
+        for (let i = 0; i < 6; i++) {
+          const m = physics.players[i];
+          if (!m.active || m.team !== p.team || m.isGK || i === p.index) continue;
+          const md = Math.hypot(m.x - p.x, m.z - p.z);
+          if (md < 3.0 || md > 15.0) continue;
+          if (md < safeD && this._isPassLaneClear(physics, { x: p.x, z: p.z }, { x: m.x, z: m.z })) {
+            safeD = md;
+            safeIdx = i;
+          }
+        }
+        if (safeIdx >= 0) {
+          const mate = physics.players[safeIdx];
           const dx = mate.x - p.x;
           const dz = mate.z - p.z;
           const len = Math.hypot(dx, dz) || 1;
           bs.aimX = dx / len;
           bs.aimZ = dz / len;
-          if (len > 18) inp.loftPressed = true;
-          else inp.passPressed = true;
+          inp.passPressed = true;
         } else {
-          bs.aimX = atkSign;
-          bs.aimZ = p.z > 0 ? -0.35 : 0.35;
-          inp.loftPressed = true;
+          const mateIdx = this._findBestOpenMate(physics, p, atkSign);
+          if (mateIdx >= 0) {
+            const mate = physics.players[mateIdx];
+            const dx = mate.x - p.x;
+            const dz = mate.z - p.z;
+            const len = Math.hypot(dx, dz) || 1;
+            bs.aimX = dx / len;
+            bs.aimZ = dz / len;
+            if (len > 20) inp.loftPressed = true;
+            else inp.passPressed = true;
+          } else {
+            // Seçenek yok: ortaya değil kanada havadan (rakip santrforun üstüne değil)
+            bs.aimX = atkSign * 0.72;
+            bs.aimZ = p.z > 0 ? -0.69 : 0.69;
+            inp.loftPressed = true;
+          }
         }
       }
       return;

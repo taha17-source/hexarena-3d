@@ -328,9 +328,11 @@ export class Arena3D {
     this.themeName = theme;
     this.cameraMode = this._normalizeCameraMode(cameraMode);
 
+    const isCoarse = (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches)
+      || (typeof navigator !== 'undefined' && navigator.maxTouchPoints > 2);
     this.renderer = new THREE.WebGLRenderer({
       canvas,
-      antialias: true,
+      antialias: !isCoarse,
       powerPreference: 'high-performance',
       stencil: false,
     });
@@ -624,7 +626,18 @@ export class Arena3D {
     cursorGeo.rotateX(Math.PI);
     const cursorMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
     this.activeCursorMesh = new THREE.Mesh(cursorGeo, cursorMat);
+    this.activeCursorMesh.scale.setScalar(1.4);
     this.scene.add(this.activeCursorMesh);
+
+    // Self marker disc: oyuncu kimin kendisi olduğunu kalabalıkta da anlasın
+    const discGeo = new THREE.CircleGeometry(1.05, 28);
+    discGeo.rotateX(-Math.PI * 0.5);
+    this.selfDiscMesh = new THREE.Mesh(discGeo, new THREE.MeshBasicMaterial({
+      color: 0xfacc15, transparent: true, opacity: 0.26, depthWrite: false,
+    }));
+    this.selfDiscMesh.position.y = 0.03;
+    this.selfDiscMesh.visible = false;
+    this.scene.add(this.selfDiscMesh);
 
     // 19. Player Ground HUD Rings (1 draw call)
     const hudGeo = new THREE.PlaneGeometry(PHYSICS.PLAYER_RADIUS * 3.1, PHYSICS.PLAYER_RADIUS * 3.1);
@@ -1070,8 +1083,12 @@ export class Arena3D {
       const hz = humanP.prevZ + (humanP.z - humanP.prevZ) * alpha;
       this.activeCursorMesh.position.set(hx, 2.38 + Math.sin(this._time * 6.0) * 0.09, hz);
       this.activeCursorMesh.rotation.y = this._time * 2.2;
+      this.selfDiscMesh.visible = true;
+      this.selfDiscMesh.position.set(hx, 0.03, hz);
+      this.selfDiscMesh.material.opacity = 0.22 + Math.sin(this._time * 6.0) * 0.07;
     } else {
       this.activeCursorMesh.visible = false;
+      this.selfDiscMesh.visible = false;
     }
 
     this.playerTorsos.instanceMatrix.needsUpdate = true;
@@ -1084,8 +1101,9 @@ export class Arena3D {
     this._hudAttr.needsUpdate = true;
     this.nameplatesInstanced.instanceMatrix.needsUpdate = true;
 
-    // Crowd cheer animation
-    if (this.crowdInstanced.visible) {
+    // Crowd cheer animation (her 3 karede bir: matris yükü 1/3)
+    this._frameNo = (this._frameNo || 0) + 1;
+    if (this.crowdInstanced.visible && this._frameNo % 3 === 0) {
       const cheer = this._goalFlash > 0.05 ? 3.5 : 1.0;
       for (let i = 0; i < CROWD_COUNT; i++) {
         const cd = this._crowdData[i];

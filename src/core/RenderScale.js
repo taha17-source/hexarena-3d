@@ -73,7 +73,7 @@ export class RenderScale {
   _initialScale(start) {
     const dprRaw = window.devicePixelRatio || 1;
     if (this._isTouch) {
-      return Math.min(this.max, Math.max(this.min, Math.min(dprRaw, 2.25)));
+      return Math.min(this.max, Math.max(this.min, Math.min(dprRaw, 2.0)));
     }
     const dpr = Math.min(dprRaw, 2.0);
     return Math.min(this.max, Math.max(this.min, Math.min(start, dpr)));
@@ -165,7 +165,7 @@ export class RenderScale {
   }
 
   _set(v) {
-    if (this._time - this._lastChange < 2.5 || Math.abs(v - this.current) < 0.005) return;
+    if (this._time - this._lastChange < (this._isTouch ? 1.2 : 2.5) || Math.abs(v - this.current) < 0.005) return;
     this._lastChange = this._time;
     this._goodT = 0;
     this._apply(v, false);
