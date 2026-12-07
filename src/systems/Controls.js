@@ -504,7 +504,7 @@ export class Controls {
       this._passStartY = ev.clientY;
       this._passSwipedUp = false;
       this._touchPressHeld = true;
-      this.state.passPressed = true;
+      // Yerden pas bırakınca ateşlenir; yukarı kaydırılırsa havadan pas olur
       d.btnPass.classList.add('active');
       haptic(10);
     }, { passive: false });
@@ -578,6 +578,8 @@ export class Controls {
       this._passPointerId = null;
       this._touchPressHeld = false;
       this._dom.btnPass?.classList.remove('active');
+      // Yukarı kaydırılmadıysa yerden pası/müdahaleyi şimdi ateşle
+      if (!this._passSwipedUp) this.state.passPressed = true;
     }
     if (id === this._throughPointerId) {
       this._throughPointerId = null;

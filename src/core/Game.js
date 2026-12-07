@@ -96,6 +96,8 @@ export class Game {
     this._netSendTimer = 0;
     this._hudSyncTimer = 0;
     this._drill = null;
+    this.restartTimer = 0;
+    this._preRestartPhase = 'playing';
 
     // Pre-allocated scratch objects (ZERO per-frame GC allocations)
     this._perfObj = { fps: 60, frameMs: 16.6, pingMs: null, renderScale: this.renderScale.current };
@@ -277,6 +279,7 @@ export class Game {
           p.z = 0;
           p.hasBall = true;
         }
+        this._beginRestartPause();
       },
       onSkill: (ev) => {
         this.arena.triggerKick(ev.x, ev.z, 0.4, ev.team, false);
@@ -288,6 +291,7 @@ export class Game {
         const label = ev.callType === 'corner' ? '🚩 KORNER!' : ev.callType === 'goal-kick' ? '🥅 Kale vuruşu' : 'TAÇ!';
         this.hud?.showToast?.(label, 'info', 1800);
         Sfx.whistle('kickoff');
+        this._beginRestartPause();
       },
       onFreeKick: (ev) => {
         if (this.phase === 'lobby') return;
@@ -311,6 +315,7 @@ export class Game {
           pp.x = ev.x; pp.z = ev.z; pp.vx = 0; pp.vz = 0;
           pp.hasBall = true; pp.trapLockTimer = 0; pp.stunTimer = 0;
         }
+        this._beginRestartPause();
       },
     });
   }
@@ -637,6 +642,33 @@ export class Game {
     this._syncClockHud(false);
   }
 
+  _beginRestartPause() {
+    if (this.phase !== 'playing' && this.phase !== 'golden_goal') return;
+    this._preRestartPhase = this.phase;
+    this.phase = 'restart';
+    this.restartTimer = 1.15;
+    this.controls.setEnabled(false);
+    this.controls.reset();
+    // Duran top: herkes dursun, rakip kullananın yanına sokulmasın
+    const b = this.physics.ball;
+    const carrier = b.carrierIndex >= 0 ? this.physics.players[b.carrierIndex] : null;
+    for (let i = 0; i < 6; i++) {
+      const pl = this.physics.players[i];
+      pl.slideTimer = 0;
+      pl.vx = 0;
+      pl.vz = 0;
+      if (carrier && i !== b.carrierIndex && pl.team !== carrier.team) {
+        const dx = pl.x - b.x;
+        const dz = pl.z - b.z;
+        const d = Math.hypot(dx, dz);
+        if (d < 4.5 && d > 1e-4) {
+          pl.x = Math.max(-PITCH.HALF_W + 0.6, Math.min(PITCH.HALF_W - 0.6, b.x + (dx / d) * 4.5));
+          pl.z = Math.max(-PITCH.HALF_H + 0.6, Math.min(PITCH.HALF_H - 0.6, b.z + (dz / d) * 4.5));
+        }
+      }
+    }
+  }
+
   _beginCountdown() {
     this._drill = null;
     this.hud?.hideDrill?.();
@@ -791,7 +823,8 @@ export class Game {
         this.phase === 'lobby' ||
         this.phase === 'playing' ||
         this.phase === 'golden_goal' ||
-        this.phase === 'goal';
+        this.phase === 'goal' ||
+        this.phase === 'restart';
 
       if (canStepPhysics) {
         this._accumulator = Math.min(this._accumulator + dt, PHYSICS.FIXED_DT * 4);
@@ -805,7 +838,7 @@ export class Game {
           }
           firstTick = false;
 
-          if (this.phase !== 'goal') {
+          if (this.phase !== 'goal' && this.phase !== 'restart') {
             this.ai.update(this.physics, PHYSICS.FIXED_DT);
           } else {
             // Let players coast softly during goal celebration
@@ -951,6 +984,16 @@ export class Game {
   }
 
   _updatePhaseTimers(dt) {
+    if (this.phase === 'restart') {
+      this.restartTimer -= dt;
+      if (this.restartTimer <= 0) {
+        this.phase = this._preRestartPhase === 'golden_goal' ? 'golden_goal' : 'playing';
+        this.controls.setEnabled(true);
+        this._syncClockHud(true);
+      }
+      return;
+    }
+
     if (this.phase === 'countdown') {
       this.countdownTimer -= dt;
       const beat = Math.ceil((this.countdownTimer / MATCH.COUNTDOWN_SEC) * 3);
