@@ -893,16 +893,15 @@ export class TacticalAI {
 
     const isPresser = bs.role === 'STRIKER' || p.chaseBallTimer > 0 || (teamPressActive && distToBall < 13.0);
 
-    // Realistic slide tackle when pressing the ball carrier
-    if (isPresser && oppCarrier && distToOppCarrier < 4.2 && distToOppCarrier > 1.2 && p.slideCooldown <= 0 && p.slideTimer <= 0 && p.stunTimer <= 0) {
+    // Akıllı, ölçülü kayma: sadece net fırsat varsa (ceza sahasında ekstra temkinli), spam yapmaz
+    if (bs.slideGuard > 0) bs.slideGuard = Math.max(0, bs.slideGuard - this.config.thinkRate);
+    if (isPresser && oppCarrier && distToOppCarrier < 2.55 && distToOppCarrier > 1.25
+        && p.slideCooldown <= 0 && p.slideTimer <= 0 && p.stunTimer <= 0 && !(bs.slideGuard > 0)) {
       const inOwnBox = Math.abs(p.x) > PITCH.HALF_W - 9.5 && Math.abs(p.z) < 9.5 && (p.x * (p.team === MATCH.TEAM_BLUE ? -1 : 1) > 0);
-      const aggressive = distToOppCarrier < 2.2 || !inOwnBox;
-      let slideP = this.config.slideChance * (distToOppCarrier < 2.0 ? 2.1
-        : distToOppCarrier < 3.0 ? 1.5
-        : 1.0);
-      if (p.chaseBallTimer > 0 || teamPressActive) slideP *= 1.3;
-      if (aggressive && Math.random() < slideP) {
+      const slideP = inOwnBox ? 0.012 : this.config.slideChance * 0.16;
+      if (Math.random() < slideP) {
         bs.input.slidePressed = true;
+        bs.slideGuard = inOwnBox ? 6.5 : 4.2;
       }
     }
 
@@ -912,12 +911,9 @@ export class TacticalAI {
       const goalSideZ = oppCarrier ? oppCarrier.z * 0.94 : predZ;
       bs.targetX = Math.max(-PITCH.HALF_W + 1.5, Math.min(PITCH.HALF_W - 1.5, goalSideX));
       bs.targetZ = Math.max(-PITCH.HALF_H + 1.5, Math.min(PITCH.HALF_H - 1.5, goalSideZ));
-      bs.sprint = distToBall > 3.0;
-      bs.pressHeld = distToBall < 3.8;
-      if (distToBall < 1.7 && p.slideCooldown <= 0 && p.slideTimer <= 0 && Math.random() < this.config.slideChance) {
-        const inOwnBox = Math.abs(p.x) > PITCH.HALF_W - 9.5 && Math.abs(p.z) < 9.5 && (p.x * (p.team === MATCH.TEAM_BLUE ? -1 : 1) > 0);
-        if (!inOwnBox || distToBall < 1.1) bs.input.slidePressed = true;
-      }
+      bs.sprint = distToBall > 2.8;
+      // Ayaktan temiz top çalma (standing tackle edge): 1.65m içinde zamanlı baskı vurur
+      bs.pressHeld = distToBall < 1.65 ? !bs.pressHeld : false;
       const dx = b.x - p.x;
       const dz = b.z - p.z;
       const len = Math.hypot(dx, dz) || 1;
