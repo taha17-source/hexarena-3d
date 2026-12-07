@@ -1539,8 +1539,7 @@ export class PhysicsWorld {
         if (!isPlayer && imp > 3.5) this._emit('onWallHit', ent.x, ent.y, -PITCH.HALF_H, Math.min(1, imp / 22), 0, '', -1, -1, false, false, false);
         if (!isPlayer && Math.abs(ent.vx) > 8.5) {
           const teamOppositeLastTouch = this.lastTouchIndex === -1 ? '' : (this.players[this.lastTouchIndex].team === MATCH.TEAM_BLUE ? MATCH.TEAM_RED : MATCH.TEAM_BLUE);
-          this._emit('onSetPiece', ent.x, ent.y, ent.z, 1, 0, teamOppositeLastTouch, -1, -1, false, false, false);
-          // Note: emitter uses Generic Event Slot, event handler should interpret'onSetPiece' based on position (side -> throw_in)
+                    // Note: emitter uses Generic Event Slot, event handler should interpret'onSetPiece' based on position (side -> throw_in)
         }
       }
     } else if (isPlayer && ent.z > maxZ) {
@@ -1551,8 +1550,7 @@ export class PhysicsWorld {
         if (!isPlayer && imp > 3.5) this._emit('onWallHit', ent.x, ent.y, PITCH.HALF_H, Math.min(1, imp / 22), 0, '', -1, -1, false, false, false);
         if (!isPlayer && Math.abs(ent.vx) > 8.5) {
           const teamOppositeLastTouch = this.lastTouchIndex === -1 ? '' : (this.players[this.lastTouchIndex].team === MATCH.TEAM_BLUE ? MATCH.TEAM_RED : MATCH.TEAM_BLUE);
-          this._emit('onSetPiece', ent.x, ent.y, ent.z, 1, 0, teamOppositeLastTouch, -1, -1, false, false, false);
-        }
+                  }
       }
     }
 
@@ -1587,8 +1585,7 @@ export class PhysicsWorld {
           if (!isPlayer && imp > 3.5) this._emit('onWallHit', -PITCH.HALF_W, ent.y, ent.z, Math.min(1, imp / 22), 0, '', -1, -1, false, false, false);
           if (!isPlayer && Math.hypot(ent.vz, ent.vy) > 8.5) {
             const teamOppositeLastTouch = this.lastTouchIndex === -1 ? '' : (this.players[this.lastTouchIndex].team === MATCH.TEAM_BLUE ? MATCH.TEAM_RED : MATCH.TEAM_BLUE);
-            this._emit('onSetPiece', ent.x, ent.y, ent.z, 1, 0, teamOppositeLastTouch, -1, -1, false, false, false);
-          }
+                      }
         }
       } else if (ent.x > maxX) {
         ent.x = maxX;
@@ -1598,8 +1595,7 @@ export class PhysicsWorld {
           if (!isPlayer && imp > 3.5) this._emit('onWallHit', PITCH.HALF_W, ent.y, ent.z, Math.min(1, imp / 22), 0, '', -1, -1, false, false, false);
           if (!isPlayer && Math.hypot(ent.vz, ent.vy) > 8.5) {
             const teamOppositeLastTouch = this.lastTouchIndex === -1 ? '' : (this.players[this.lastTouchIndex].team === MATCH.TEAM_BLUE ? MATCH.TEAM_RED : MATCH.TEAM_BLUE);
-            this._emit('onSetPiece', ent.x, ent.y, ent.z, 1, 0, teamOppositeLastTouch, -1, -1, false, false, false);
-          }
+                      }
         }
       }
     } else if (!inGoalBand) {
@@ -1887,10 +1883,11 @@ export class PhysicsWorld {
     out.bz = Number(b.z.toFixed(3));
     out.bvx = Number(b.vx.toFixed(2));
     out.bvz = Number(b.vz.toFixed(2));
+    out.lpt = b.lastPassTeam || '';
     if (!out.p) out.p = new Array(6);
     for (let i = 0; i < 6; i++) {
       const p = this.players[i];
-      if (!out.p[i]) out.p[i] = [0, 0, 0, 0, 1, 0, 0];
+      if (!out.p[i]) out.p[i] = [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0];
       const slot = out.p[i];
       slot[0] = Number(p.x.toFixed(3));
       slot[1] = Number(p.z.toFixed(3));
@@ -1899,6 +1896,11 @@ export class PhysicsWorld {
       slot[4] = Number(p.facingX.toFixed(2));
       slot[5] = Number(p.facingZ.toFixed(2));
       slot[6] = Math.round(p.stamina);
+      slot[7] = p.stats.goals;
+      slot[8] = p.stats.assists;
+      slot[9] = p.stats.shots;
+      slot[10] = p.stats.saves;
+      slot[11] = p.stats.passes;
     }
     return out;
   }
@@ -1917,6 +1919,7 @@ export class PhysicsWorld {
     b.z = snap.bz ?? b.z;
     b.vx = snap.bvx ?? b.vx;
     b.vz = snap.bvz ?? b.vz;
+    b.lastPassTeam = snap.lpt ?? b.lastPassTeam;
     if (Array.isArray(snap.p)) {
       for (let i = 0; i < 6 && i < snap.p.length; i++) {
         const s = snap.p[i];
@@ -1931,6 +1934,13 @@ export class PhysicsWorld {
         p.facingX = s[4];
         p.facingZ = s[5];
         p.stamina = s[6];
+        if (s.length > 7) {
+          p.stats.goals = s[7] | 0;
+          p.stats.assists = s[8] | 0;
+          p.stats.shots = s[9] | 0;
+          p.stats.saves = s[10] | 0;
+          p.stats.passes = s[11] | 0;
+        }
         p.hasBall = b.carrierIndex === i;
       }
     }

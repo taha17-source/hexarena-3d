@@ -241,9 +241,10 @@ game = new Game({
   hud.showAuth(true);
   // Dokunmatik olmayan cihazda (PC) oyun mobil için engellenir
   hud.showDesktopBlockIfNeeded();
-  // İlk girişte öğretici ekranı bir kez göster
+  // İlk girişte öğretici ekranı bir kez göster (yalnızca dokunmatik cihazda)
   try {
-    if (!localStorage.getItem('hexarena_seen_howto')) hud.showHowTo(true);
+    const isTouch = ('ontouchstart' in window) || (navigator.maxTouchPoints > 0);
+    if (isTouch && !localStorage.getItem('hexarena_seen_howto')) hud.showHowTo(true);
   } catch { /* yoksay */ }
   try {
     const me = await netClient.apiMe();

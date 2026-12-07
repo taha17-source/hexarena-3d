@@ -255,6 +255,7 @@ export class Game {
       },
       onPenalty: (ev) => {
         if (this.phase === 'lobby') return;
+        if (this.physics.ball.y > 1.5) return; // top havadaysa uçuşu bozma
         // Ceza sahası içi faul: faul yapılan takımın en yakın saha oyuncusu
         // topu penaltı noktasından alır, oyun oradan devam eder.
         Sfx.whistle('goal');
@@ -295,6 +296,7 @@ export class Game {
       },
       onFreeKick: (ev) => {
         if (this.phase === 'lobby') return;
+        if (this.physics.ball.y > 1.5) return; // top havadaysa uçuşu bozma
         // Sert faul: top faul yapılan takımın en yakın oyuncusuna verilir
         Sfx.whistle('kickoff');
         this.hud?.showToast?.('🚨 FAUL! Serbest vuruş', 'error', 2000);
@@ -472,6 +474,7 @@ export class Game {
       this.physics.players[i].isHuman = false;
       this.physics.players[i].isBot = true;
       this.physics.players[i].active = true;
+      this.physics.players[i].isGK = (i % 3 === 2);
     }
     this.arena.syncPlayerLabels(this.physics.players);
 
@@ -587,8 +590,8 @@ export class Game {
     if (!this.isOnline && this.phase !== 'lobby' && this.phase !== 'postmatch') {
       this.paused = Boolean(isOpen);
       this.controls.setEnabled(!isOpen && (this.phase === 'playing' || this.phase === 'golden_goal'));
-    } else if (this.phase === 'playing' || this.phase === 'golden_goal') {
-      this.controls.setEnabled(!isOpen);
+    } else {
+      this.controls.setEnabled(!isOpen && (this.phase === 'playing' || this.phase === 'golden_goal'));
     }
   }
 
@@ -634,9 +637,15 @@ export class Game {
     if (!msg || this.isHost) return;
     this.physics.applySnapshot(msg);
     if (typeof msg.clk === 'number') this.clockRemaining = msg.clk;
+    const prevPhase = this.phase;
     if (msg.ph && msg.ph !== this.phase) {
       this.phase = msg.ph;
       this.controls.setEnabled(this.phase === 'playing' || this.phase === 'golden_goal');
+    }
+    // Host maç sonunu işaret ettiyse istemci de sonuç ekranını kendi istatistiğiyle açsın
+    if (msg.ph === 'postmatch' && prevPhase !== 'postmatch') {
+      this._finishMatch();
+      return;
     }
     this.hud?.setScore?.(this.physics.scoreBlue, this.physics.scoreRed);
     this._syncClockHud(false);
@@ -911,7 +920,7 @@ export class Game {
     // Clear one-frame edge triggers AFTER physics and net input copied them.
     // 120/144Hz ekranda bazı karelerde fizik adımı çalışmaz; bayrakları o
     // karede silmek F/pas/şut basışlarını yutuyordu. Yalnız adım atıldıysa sil.
-    if (didPhysicsStep || sentNetInput || this.paused) {
+    if (didPhysicsStep || sentNetInput) {
       this.controls.consumeFrameEvents();
     }
 

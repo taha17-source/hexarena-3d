@@ -138,7 +138,6 @@ export class Controls {
       stick: root.querySelector('#mcStick'),
       knob: root.querySelector('#mcKnob'),
       btnShoot: root.querySelector('#btnTouchShoot'),
-      btnFinesse: root.querySelector('#btnTouchFinesse'),
       btnPass: root.querySelector('#btnTouchPass'),
       btnThrough: root.querySelector('#btnTouchThrough'),
       btnSprint: root.querySelector('#btnTouchSprint'),
@@ -211,16 +210,13 @@ export class Controls {
       setBtn(d.btnPass, '🛡️', 'BASKI');
       setBtn(d.btnSprint, '🏃', 'DEPAR');
       d.btnShoot?.classList.remove('hidden');
-      d.btnFinesse?.classList.add('hidden');
       d.btnThrough?.classList.add('hidden');
     } else {
       // Attack: ŞUT (swipe down=Plase, swipe up=Aşırtma, swipe right=güç), PLASE, PAS (swipe up=Yüksek), ARA PAS, DEPAR
       setBtn(d.btnShoot, '⚽', 'ŞUT');
-      setBtn(d.btnFinesse, '🌀', 'PLASE');
       setBtn(d.btnPass, '🎯', 'PAS');
       setBtn(d.btnThrough, '⚡', 'ARA PAS');
       setBtn(d.btnSprint, '🏃', 'DEPAR');
-      d.btnFinesse?.classList.remove('hidden');
       d.btnShoot?.classList.remove('hidden');
       d.btnThrough?.classList.remove('hidden');
     }
@@ -272,7 +268,6 @@ export class Controls {
 
     this._hideStick();
     this._dom.btnShoot?.classList.remove('active');
-    this._dom.btnFinesse?.classList.remove('active');
     this._dom.btnPass?.classList.remove('active');
     this._dom.btnThrough?.classList.remove('active');
     this._dom.btnSprint?.classList.remove('active');
@@ -282,6 +277,8 @@ export class Controls {
     this._onKeyDown = (ev) => {
       if (isEditableTarget(ev.target)) return;
       const code = ev.code;
+
+      if (!this.enabled) return;
 
       if (code === 'Escape') {
         ev.preventDefault();
@@ -484,18 +481,6 @@ export class Controls {
       haptic(14);
     }, { passive: false });
 
-    d.btnFinesse?.addEventListener('pointerdown', (ev) => {
-      if (!this.enabled || this.possessionMode === 'defense' || ev.pointerType === 'mouse') return;
-      ev.preventDefault();
-      unlockAudio();
-      this._finessePointerId = ev.pointerId;
-      this._touchFinesseHeld = true;
-      this.state.finesseHeld = true;
-      this.state.finesseJustPressed = true;
-      d.btnFinesse.classList.add('active');
-      haptic(12);
-    }, { passive: false });
-
     d.btnPass?.addEventListener('pointerdown', (ev) => {
       if (!this.enabled || ev.pointerType === 'mouse') return;
       ev.preventDefault();
@@ -567,13 +552,7 @@ export class Controls {
         this.state.shootJustReleased = true;
       }
     }
-    if (id === this._finessePointerId) {
-      this._finessePointerId = null;
-      this._touchFinesseHeld = false;
-      this.state.finesseHeld = false;
-      this.state.finesseJustReleased = true;
-      this._dom.btnFinesse?.classList.remove('active');
-    }
+
     if (id === this._passPointerId) {
       this._passPointerId = null;
       this._touchPressHeld = false;

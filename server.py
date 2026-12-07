@@ -183,6 +183,8 @@ async def broadcast_room(room: Room, payload: Dict[str, Any], exclude: Optional[
             dead.append(pid)
     for pid in dead:
         room.players.pop(pid, None)
+    if not room.players:
+        ROOMS.pop(room.code, None)
 
 
 def _extract_token(authorization: Optional[str]) -> str:
@@ -227,14 +229,6 @@ async def api_login(payload: AuthPayload) -> JSONResponse:
     res = db_stats.login_user(payload.username, payload.password)
     if not res.get("ok"):
         return JSONResponse(res, status_code=401)
-    return JSONResponse(res)
-
-
-@app.post("/api/auth/smart")
-async def api_smart_auth(payload: AuthPayload) -> JSONResponse:
-    res = db_stats.smart_auth(payload.username, payload.password)
-    if not res.get("ok"):
-        return JSONResponse(res, status_code=400)
     return JSONResponse(res)
 
 
@@ -297,6 +291,8 @@ async def _leave_current_room(pid: str, current_room: Optional[Room]) -> None:
     if not current_room or pid not in current_room.players:
         return
     current_room.players.pop(pid, None)
+    if len(current_room.players) < 2:
+        current_room.in_match = False
     if not current_room.players:
         ROOMS.pop(current_room.code, None)
     else:
@@ -322,7 +318,12 @@ async def ws_endpoint(ws: WebSocket) -> None:
 
         while True:
             raw = await ws.receive_text()
-            data = json.loads(raw)
+            try:
+                data = json.loads(raw)
+            except Exception:
+                continue
+            if not isinstance(data, dict):
+                continue
             mtype = data.get("type")
 
             if mtype == "ping":
