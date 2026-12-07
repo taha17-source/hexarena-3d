@@ -1417,9 +1417,28 @@ export class Game {
           }
           firstTick = false;
 
-          if (this.phase !== 'goal' && this.phase !== 'restart') {
-            this.ai.update(this.physics, PHYSICS.FIXED_DT);
+        if (this.phase !== 'goal' && this.phase !== 'restart') {
+          if (this._botKickoffDelay > 0) {
+            this._botKickoffDelay = Math.max(0, this._botKickoffDelay - PHYSICS.FIXED_DT);
+            // İnsan oyuncu hareket ettiği anda veya 0.65 sn dolunca botlar devreye girer
+            const st = this.controls.getState();
+            if (Math.hypot(st.moveX, st.moveZ) > 0.2 || this.physics.ball.carrierIndex === this.humanIndex) {
+              this._botKickoffDelay = 0;
+            }
+          }
+          if (this._botKickoffDelay > 0) {
+            for (let i = 0; i < 6; i++) {
+              if (!this.physics.players[i].isBot) continue;
+              const inp = this.physics.inputs[i];
+              inp.moveX = 0;
+              inp.moveZ = 0;
+              inp.sprintHeld = false;
+              inp.pressHeld = false;
+            }
           } else {
+            this.ai.update(this.physics, PHYSICS.FIXED_DT);
+          }
+        } else {
             // Let players coast softly during goal celebration
             for (let i = 0; i < 6; i++) {
               const inp = this.physics.inputs[i];
@@ -1675,6 +1694,7 @@ export class Game {
       if (this.countdownTimer <= 0) {
         this.phase = 'playing';
         this.goBannerTimer = 0.65;
+        this._botKickoffDelay = 0.65;
         this.controls.setEnabled(true);
         this.hud?.showCountdown?.('BAŞLA!');
         Sfx.countdown(true);
