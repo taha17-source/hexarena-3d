@@ -356,6 +356,7 @@ export class Game {
     this.hud?.hideGoalBanner?.();
     this.hud?.setRoomCode?.('');
     this.hud?.showLobby?.(false);
+    this.hud?.showAuth?.(false);
     this.hud?.showHud?.(true);
     this.hud?.setScore?.(0, 0);
     this._syncClockHud(true);
@@ -365,6 +366,8 @@ export class Game {
 
   startFreePlay(opts = {}) {
     unlockAudio();
+    this._drill = null;
+    this.hud?.hideDrill?.();
     this._applySettings(opts);
     this.isOnline = false;
     this.isHost = true;
@@ -395,10 +398,11 @@ export class Game {
     this.hud?.hideCountdown?.();
     this.hud?.setRoomCode?.('');
     this.hud?.showLobby?.(false);
+    this.hud?.showAuth?.(false);
     this.hud?.showHud?.(true);
     this.hud?.setScore?.(0, 0);
     this.hud?.setClock?.(0, { goldenGoal: false, phaseLabel: 'SERBEST ANTRENMAN' });
-    this.hud?.showToast?.('⚽ Serbest Antrenman: Falso (Q) & Şut çalış!', 'info', 2600);
+    this.hud?.showToast?.('⚽ Serbest Antrenman: ŞUT tuşunu basılı tutup bırak, köşeyi çubukla seç!', 'info', 2600);
   }
 
   startOnlineMatch(room, selfId, opts = {}) {
@@ -421,6 +425,7 @@ export class Game {
     this.hud?.hideGoalBanner?.();
     this.hud?.setRoomCode?.(room?.code || '');
     this.hud?.showLobby?.(false);
+    this.hud?.showAuth?.(false);
     this.hud?.showHud?.(true);
     this.hud?.setScore?.(0, 0);
     this._syncClockHud(true);
@@ -609,6 +614,10 @@ export class Game {
         dst.skillPressed = Boolean(input.skillPressed);
         dst.powerPressed = Boolean(input.powerPressed);
         dst.loftThroughPressed = Boolean(input.loftThroughPressed);
+        dst.chipPressed = Boolean(input.chipPressed);
+        dst.finesseHeld = Boolean(input.finesseHeld);
+        dst.finesseJustPressed = Boolean(input.finesseJustPressed);
+        dst.finesseJustReleased = Boolean(input.finesseJustReleased);
         dst.loftPressed = Boolean(input.loftPressed);
         dst.sprintHeld = Boolean(input.sprintHeld);
         break;
@@ -813,6 +822,18 @@ export class Game {
           this.physics.step(PHYSICS.FIXED_DT, this.phase !== 'goal');
           didPhysicsStep = true;
         }
+      }
+    }
+
+    // Online istemcide de hücum/savunma arayüzü duruma göre değişsin
+    if (this.isOnline && !this.isHost && !this.paused) {
+      const hp = this.physics.players[this.humanIndex];
+      if (hp) {
+        const b = this.physics.ball;
+        const atk = hp.hasBall
+          || (b.carrierIndex >= 0 && this.physics.players[b.carrierIndex]?.team === hp.team)
+          || (b.carrierIndex === -1 && b.lastPassTeam === hp.team);
+        this.controls.setPossessionMode(atk ? 'attack' : 'defense');
       }
     }
 

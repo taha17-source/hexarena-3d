@@ -438,16 +438,16 @@ export class Controls {
         this._updateStick(ev.clientX, ev.clientY);
       } else if (ev.pointerId === this._shootPointerId) {
         // ŞUT swipe: down = Plase (Finesse), up = Aşırtma (Chip), right = güç şutu
-        if (ev.clientY - this._shootStartY > 36 && this._shootSwiped !== 'down') {
+        if (ev.clientY - this._shootStartY > 36 && !this._shootSwiped) {
           this._shootSwiped = 'down';
           this.state.finesseJustPressed = true;
           this.state.finesseHeld = true;
           haptic(18);
-        } else if (this._shootStartY - ev.clientY > 36 && this._shootSwiped !== 'up') {
+        } else if (this._shootStartY - ev.clientY > 36 && !this._shootSwiped) {
           this._shootSwiped = 'up';
           this.state.chipPressed = true;
           haptic(18);
-        } else if (ev.clientX - this._shootStartX > 36 && this._shootSwiped !== 'right') {
+        } else if (ev.clientX - this._shootStartX > 36 && !this._shootSwiped) {
           this._shootSwiped = 'right';
           this.state.powerPressed = true;
           haptic(18);
