@@ -513,19 +513,21 @@ export class Game {
     } else if (pr.kind === 'gk') {
       const s = GK_FK_SPOTS[pr.spotIdx % GK_FK_SPOTS.length];
       spotX = s[0]; spotZ = s[1]; takerIdx = 3;
+      const wallX = Math.max(-PITCH.HALF_W + 5.2, spotX - 7.2);
       setP(3, spotX + 0.9, spotZ, -1, 0, true);
       setP(2, -28.6, 0, 1, 0, false);
-      setP(1, spotX - 3.4, spotZ - 0.85, 1, 0, false);
-      setP(0, spotX - 3.4, spotZ + 0.85, 1, 0, false);
+      setP(1, wallX, spotZ - 0.85, 1, 0, false);
+      setP(0, wallX, spotZ + 0.85, 1, 0, false);
       setP(5, 26.8, 0, -1, 0, true);
       setP(4, 10, -8, -1, 0, true);
     } else {
       const s = FK_SPOTS[pr.spotIdx % FK_SPOTS.length];
       spotX = s[0]; spotZ = s[1]; takerIdx = 0;
+      const wallX = Math.min(PITCH.HALF_W - 5.2, spotX + 7.2);
       setP(0, spotX - 0.9, spotZ, 1, 0);
       setP(5, 28.6, 0, -1, 0, true);
-      setP(3, spotX + 3.4, spotZ - 0.85, -1, 0, false);
-      setP(4, spotX + 3.4, spotZ + 0.85, -1, 0, false);
+      setP(3, wallX, spotZ - 0.85, -1, 0, false);
+      setP(4, wallX, spotZ + 0.85, -1, 0, false);
       setP(1, 8, 10, 1, 0, true);
       setP(2, -26.8, 0, 1, 0, true);
     }
@@ -642,7 +644,8 @@ export class Game {
     this.isOnline = true;
     this.isHost = Boolean(room && room.host_id === selfId);
     this._netInterpTime = 0;
-    this._netSnapInterval = 1 / 30;
+    this._netSnapInterval = 1 / 22;
+    this._lastNetAlpha = 1;
     this._lastNetSnapAt = performance.now();
     this.freePlay = false;
 
@@ -872,14 +875,15 @@ export class Game {
     const now = performance.now();
     if (this._lastNetSnapAt) {
       const dtSnap = (now - this._lastNetSnapAt) / 1000;
-      if (dtSnap > 0.008 && dtSnap < 0.25) {
-        this._netSnapInterval = this._netSnapInterval * 0.75 + dtSnap * 0.25;
+      if (dtSnap > 0.012 && dtSnap < 0.25) {
+        this._netSnapInterval = this._netSnapInterval * 0.8 + dtSnap * 0.2;
       }
     }
     this._lastNetSnapAt = now;
+    const prevAlpha = this._lastNetAlpha ?? 1;
     this._netInterpTime = 0;
 
-    this.physics.applySnapshot(msg);
+    this.physics.applySnapshot(msg, prevAlpha);
     if (typeof msg.clk === 'number') this.clockRemaining = msg.clk;
     const prevPhase = this.phase;
     if (msg.ph && msg.ph !== this.phase) {
@@ -973,15 +977,16 @@ export class Game {
 
   _fkPointerDown(ev) {
     const a = this._fkAim;
-    if (!a || a.dragId !== null) return;
-    // Yalnızca gerçek buton/güç çubuğu/panel etkileşimlerini yoksay; ekranın geri kalan her yeri kamerayı döndürür
-    if (ev.target && ev.target.closest && ev.target.closest('button, input, select, .fk-power-wrap, .fk-shoot-btn, .drill-panel, .overlay-card')) {
+    if (!a || this.paused || a.dragId !== null) return;
+    // Yalnızca gerçek buton/güç çubuğu/panel etkileşimlerini yoksay; ekranın geri kalan her yeri nişanı çizer
+    if (ev.target && ev.target.closest && ev.target.closest('button, input, select, .fk-power-wrap, .fk-shoot-btn, .fk-style-bar, .drill-panel, .overlay-card')) {
       return;
     }
     a.dragId = ev.pointerId;
     a.sx = ev.clientX;
     a.sy = ev.clientY;
     a.startYawOff = a.yawOff || 0;
+    a.startTargetY = a.targetY !== undefined ? a.targetY : 1.65;
     a.lastX = ev.clientX;
     a.lastT = performance.now();
     a.velX = 0;
@@ -989,17 +994,12 @@ export class Game {
 
   _fkPointerMove(ev) {
     const a = this._fkAim;
-    if (!a || ev.pointerId !== a.dragId) return;
+    if (!a || this.paused || ev.pointerId !== a.dragId) return;
     const dx = ev.clientX - a.sx;
     const dy = ev.clientY - a.sy;
-    a.yawOff = Math.max(-1.45, Math.min(1.45, (a.startYawOff || 0) + dx * 0.0065));
-    const now = performance.now();
-    const dtms = Math.max(1, now - a.lastT);
-    a.velX = ((ev.clientX - a.lastX) / dtms) * 16.7;
-    a.lastX = ev.clientX;
-    a.lastT = now;
-    a.curve = Math.max(-12.5, Math.min(12.5, a.velX * 0.9));
-    a.dragPower = Math.max(0.12, Math.min(1, 0.18 + (-dy) / 260));
+    // Çizgi kontrolü sertlikten TAMAMEN bağımsız: sağa/sola = yön, yukarı/aşağı = hedef yüksekliği
+    a.yawOff = Math.max(-1.35, Math.min(1.35, (a.startYawOff || 0) + dx * 0.0052));
+    a.targetY = Math.max(0.25, Math.min(3.5, (a.startTargetY ?? 1.65) + (-dy) * 0.012));
     this._updateFkArc();
   }
 
@@ -1018,28 +1018,34 @@ export class Game {
   }
 
   _getFkShotParams(a) {
-    const power = a.sliderPower !== null && a.sliderPower !== undefined ? a.sliderPower : (a.dragPower || 0.55);
+    const power = a.sliderPower !== null && a.sliderPower !== undefined ? a.sliderPower : (a.dragPower || 0.65);
     const style = a.style || 'normal';
-    let speed = 11 + power * 23;
-    let vy = 3.2 + power * 7.2;
-    let curve = a.curve || 0;
+    const targetY = a.targetY !== undefined ? a.targetY : 1.65;
+    // Sertlik çubuğu YALNIZCA topun gidiş hızını belirler; çizginin hedef yüksekliği (targetY) sabit kalır!
+    let speed = 15 + power * 18;
+    let curve = 0;
+    let extraArcY = 0;
     if (style === 'power') {
-      speed = 15 + power * 27;
-      vy = 2.0 + power * 4.8;
+      speed = 19 + power * 16;
       curve = 0;
     } else if (style === 'curve_l') {
-      speed = 11 + power * 20;
-      vy = 3.6 + power * 7.4;
-      curve = -11.8;
+      speed = 14 + power * 15;
+      curve = -12.5;
     } else if (style === 'curve_r') {
-      speed = 11 + power * 20;
-      vy = 3.6 + power * 7.4;
-      curve = 11.8;
+      speed = 14 + power * 15;
+      curve = 12.5;
     } else if (style === 'chip') {
-      speed = 8.5 + power * 14.5;
-      vy = 6.2 + power * 9.5;
-      curve = (a.curve || 0) * 0.35;
+      speed = 11 + power * 11;
+      extraArcY = 1.6;
     }
+    const b = this.physics.ball;
+    const hp = this.physics.players[this.humanIndex];
+    const goalX = hp && hp.team === MATCH.TEAM_RED ? -PITCH.HALF_W : PITCH.HALF_W;
+    const dist = Math.max(6.5, Math.min(34, Math.hypot(goalX - b.x, -b.z)));
+    const tFlight = Math.max(0.25, Math.min(1.45, dist / Math.max(10, speed)));
+    // Balistik denklem: hangi hız seçilirse seçilsin top hedef yüksekliğinden (targetY) geçer
+    const desiredY = targetY + extraArcY;
+    const vy = Math.max(1.2, Math.min(14.5, (desiredY - 0.28) / tFlight + 0.5 * PHYSICS.BALL_GRAVITY * tFlight));
     return { power, speed, vy, curve };
   }
 
@@ -1172,13 +1178,14 @@ export class Game {
       pl.slideTimer = 0;
       pl.vx = 0;
       pl.vz = 0;
-      if (carrier && i !== b.carrierIndex && pl.team !== carrier.team) {
+      const minWallDist = kind === 'free-kick' ? 7.8 : 5.5;
+      if (carrier && i !== b.carrierIndex && pl.team !== carrier.team && !pl.isGK) {
         const dx = pl.x - b.x;
         const dz = pl.z - b.z;
         const d = Math.hypot(dx, dz);
-        if (d < 4.5 && d > 1e-4) {
-          pl.x = Math.max(-PITCH.HALF_W + 0.6, Math.min(PITCH.HALF_W - 0.6, b.x + (dx / d) * 4.5));
-          pl.z = Math.max(-PITCH.HALF_H + 0.6, Math.min(PITCH.HALF_H - 0.6, b.z + (dz / d) * 4.5));
+        if (d < minWallDist && d > 1e-4) {
+          pl.x = Math.max(-PITCH.HALF_W + 0.6, Math.min(PITCH.HALF_W - 0.6, b.x + (dx / d) * minWallDist));
+          pl.z = Math.max(-PITCH.HALF_H + 0.6, Math.min(PITCH.HALF_H - 0.6, b.z + (dz / d) * minWallDist));
         }
       }
     }
@@ -1189,7 +1196,7 @@ export class Game {
       const goalX = carrier.team === MATCH.TEAM_BLUE ? PITCH.HALF_W : -PITCH.HALF_W;
       this._fkAim = {
         dragId: null, sx: 0, sy: 0, lastX: 0, lastT: 0, velX: 0,
-        yawOff: 0, curve: 0, dragPower: 0.55, sliderPower: null, effectivePower: 0.55,
+        yawOff: 0, targetY: 1.65, curve: 0, dragPower: 0.65, sliderPower: 0.65, effectivePower: 0.65,
         style: 'normal',
         baseYaw: Math.atan2(-b.z, goalX - b.x),
       };
@@ -1430,9 +1437,18 @@ export class Game {
       }
     }
 
-    // Online istemcide de hücum/savunma arayüzü duruma göre değişsin ve akıcı enterpolasyon saati aksın
+    // Online istemcide koşu animasyonu + hücum/savunma arayüzü + akıcı enterpolasyon saati
     if (this.isOnline && !this.isHost && !this.paused) {
       this._netInterpTime = (this._netInterpTime || 0) + dt;
+      for (let i = 0; i < 6; i++) {
+        const pl = this.physics.players[i];
+        if (!pl.active) continue;
+        const spd = Math.hypot(pl.vx, pl.vz);
+        pl.speedNorm = Math.min(1.25, spd / PHYSICS.PLAYER_BASE_SPEED);
+        if (spd > 0.25 && pl.slideTimer <= 0) {
+          pl.stridePhase += spd * dt * 1.95;
+        }
+      }
       const hp = this.physics.players[this.humanIndex];
       if (hp) {
         const b = this.physics.ball;
@@ -1458,23 +1474,33 @@ export class Game {
       }
     }
 
-    // Online networking sync
+    // Online networking sync: Host 22Hz sabit snapshot, Guest 25Hz + tek-kare aksiyonlarda ANINDA gönderim (0ms gecikme!)
     if (this.isOnline && this.netClient && this.netClient.connected) {
       this._netSendTimer += dt;
-      if (this._netSendTimer >= 1 / 30) {
-        this._netSendTimer = 0;
-        if (this.isHost) {
+      if (this.isHost) {
+        const hostInterval = 1 / 22;
+        if (this._netSendTimer >= hostInterval) {
+          this._netSendTimer = Math.min(hostInterval, this._netSendTimer - hostInterval);
           this.physics.writeSnapshot(this._snapshotOut);
-          this._snapshotOut.clk = Number(this.clockRemaining.toFixed(2));
+          this._snapshotOut.clk = Math.round(this.clockRemaining * 100) / 100;
           this._snapshotOut.ph = this.phase;
           this.netClient.sendSnapshot(this._snapshotOut);
-        } else {
-          const st = this.controls.getState();
+        }
+      } else {
+        const st = this.controls.getState();
+        const hasUrgentEdge = st.shootJustPressed || st.shootJustReleased || st.passPressed
+          || st.throughPressed || st.loftPressed || st.chipPressed || st.skillPressed
+          || st.powerPressed || st.loftThroughPressed || st.divePressed
+          || st.finesseJustPressed || st.finesseJustReleased;
+        const guestInterval = 1 / 25;
+        if (hasUrgentEdge || this._netSendTimer >= guestInterval) {
+          this._netSendTimer = hasUrgentEdge ? 0 : Math.min(guestInterval, this._netSendTimer - guestInterval);
           this._netInputOut.moveX = st.moveX;
           this._netInputOut.moveZ = st.moveZ;
           this._netInputOut.aimX = st.aimX;
           this._netInputOut.aimZ = st.aimZ;
           this._netInputOut.hasAim = st.hasAim;
+          this._mapGkPovInput(this.physics.players[this.humanIndex], st, this._netInputOut);
           this._netInputOut.shootHeld = st.shootHeld;
           this._netInputOut.shootJustPressed = st.shootJustPressed;
           this._netInputOut.shootJustReleased = st.shootJustReleased;
@@ -1510,8 +1536,9 @@ export class Game {
     if (this.paused) {
       alpha = 1;
     } else if (this.isOnline && !this.isHost) {
-      const snapDt = Math.max(1 / 60, Math.min(0.12, this._netSnapInterval || (1 / 30)));
+      const snapDt = Math.max(1 / 45, Math.min(0.14, this._netSnapInterval || (1 / 22)));
       alpha = Math.min(1, (this._netInterpTime || 0) / snapDt);
+      this._lastNetAlpha = alpha;
     } else {
       alpha = this._accumulator / PHYSICS.FIXED_DT;
     }
@@ -1523,6 +1550,30 @@ export class Game {
 
     // Throttled HUD & Telemetry updates
     this._syncHud(dt);
+  }
+
+  _mapGkPovInput(hp, src, dst) {
+    // 1. şahıs kaleci gözündeyken joystick sağ/sol/ileri/geri bakış yönüne göre sahaya döner
+    if (!hp || !(hp.isGK || this.arena?._gkCamOn) || this._fkAim) return;
+    const b = this.physics.ball;
+    let fwdX = b.x - hp.x;
+    let fwdZ = b.z - hp.z;
+    const fl = Math.hypot(fwdX, fwdZ);
+    if (fl > 0.25) {
+      fwdX /= fl;
+      fwdZ /= fl;
+    } else {
+      fwdX = hp.team === MATCH.TEAM_BLUE ? 1 : -1;
+      fwdZ = 0;
+    }
+    const rightX = -fwdZ;
+    const rightZ = fwdX;
+    dst.moveX = rightX * src.moveX - fwdX * src.moveZ;
+    dst.moveZ = rightZ * src.moveX - fwdZ * src.moveZ;
+    if (src.hasAim) {
+      dst.aimX = rightX * src.aimX - fwdX * src.aimZ;
+      dst.aimZ = rightZ * src.aimX - fwdZ * src.aimZ;
+    }
   }
 
   _applyTickInputs(isFirstTick) {
@@ -1553,6 +1604,7 @@ export class Game {
 
     const hp = this.physics.players[this.humanIndex];
     if (hp && hp.isHuman && this.phase !== 'goal') {
+      this._mapGkPovInput(hp, src, ti);
       if (this._fkAim) {
         // Nişan sırasında oyuncu olduğu yerde dursun; vuruş ŞUT tuşuyla ayrıca yapılır
         ti.moveX = 0; ti.moveZ = 0;
@@ -1584,6 +1636,9 @@ export class Game {
           ri.passPressed = false;
           ri.throughPressed = false;
           ri.loftPressed = false;
+          ri.chipPressed = false;
+          ri.finesseJustPressed = false;
+          ri.finesseJustReleased = false;
           ri.skillPressed = false;
           ri.powerPressed = false;
           ri.loftThroughPressed = false;
@@ -1597,6 +1652,10 @@ export class Game {
     if (this.phase === 'restart') {
       this.restartTimer -= dt;
       if (this.restartTimer <= 0) {
+        if (this._fkAim) {
+          this._autoExecuteSetPiece();
+          return;
+        }
         this._endFkAim();
         this.phase = this._preRestartPhase === 'golden_goal' ? 'golden_goal' : 'playing';
         this.controls.setEnabled(!this.paused);

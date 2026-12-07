@@ -347,9 +347,11 @@ export class Arena3D {
     this.renderer.setSize(viewport.width, viewport.height, false);
 
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(44, viewport.width / viewport.height, 0.2, 260);
+    this.camera = new THREE.PerspectiveCamera(44, viewport.width / viewport.height, 0.08, 260);
     this.camera.position.set(0, 23.5, 25.5);
     this.camera.lookAt(0, 0, 0);
+    this.scene.add(this.camera);
+    this._buildGkGloves();
 
     // Scratch math objects (ZERO per-frame heap allocations)
     this._mat4 = new THREE.Matrix4();
@@ -714,11 +716,11 @@ export class Arena3D {
   }
 
   _buildVfxPools() {
-    const trailGeo = new THREE.SphereGeometry(0.26, 8, 6);
+    const trailGeo = new THREE.SphereGeometry(0.16, 8, 6);
     const trailMat = new THREE.MeshBasicMaterial({
       color: 0xffffff,
       transparent: true,
-      opacity: 0.5,
+      opacity: 0.22,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
@@ -729,12 +731,12 @@ export class Arena3D {
     this.trailInstanced.frustumCulled = false;
     this.scene.add(this.trailInstanced);
 
-    const shockGeo = new THREE.RingGeometry(0.42, 0.68, 24);
+    const shockGeo = new THREE.RingGeometry(0.28, 0.44, 24);
     shockGeo.rotateX(-Math.PI * 0.5);
     const shockMat = new THREE.MeshBasicMaterial({
       color: 0xffffff,
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.26,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide,
@@ -941,18 +943,18 @@ export class Arena3D {
     s.maxLife = 0.36;
     s.scale = 1.1 + power * 1.4;
     s.color = 0xfef08a;
-    this._camShake = Math.max(this._camShake, 0.28 * power);
+    this._camShake = Math.max(this._camShake, 0.09 * power);
   }
 
-  triggerWallPulse(intensity = 0.6) {
-    this._wallPulse = Math.max(this._wallPulse, Math.min(1.0, intensity));
+  triggerWallPulse(intensity = 0.3) {
+    this._wallPulse = Math.max(this._wallPulse, Math.min(0.45, intensity * 0.45));
   }
 
   triggerGoal(scoringTeam, x, y, z) {
     const preset = getThemePreset(this.themeName);
-    this._goalFlash = 1.0;
-    this._camShake = 0.55;
-    this._wallPulse = 1.0;
+    this._goalFlash = 0.45;
+    this._camShake = 0.18;
+    this._wallPulse = 0.45;
 
     if (scoringTeam === MATCH.TEAM_RED) {
       this._netBlueImpact = 1.0;
@@ -1186,7 +1188,7 @@ export class Arena3D {
     const bSpd = Math.hypot(b.vx, b.vz);
     if (bSpd > 17.5 && b.carrierIndex === -1) {
       this._trailEmitTimer += dt;
-      if (this._trailEmitTimer >= 0.022) {
+      if (this._trailEmitTimer >= 0.045) {
         this._trailEmitTimer = 0;
         const t = this._trails[this._trailCursor];
         this._trailCursor = (this._trailCursor + 1) % TRAIL_POOL_SIZE;
@@ -1273,8 +1275,66 @@ export class Arena3D {
     }
   }
 
+  _buildGkGloves() {
+    // 1. şahıs kaleci gözünden görünen 3D eldiven + önkol modeli (kamera çocuğu, sıfır ek allocation)
+    const root = new THREE.Group();
+    root.visible = false;
+
+    const palmMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.42, metalness: 0.05 });
+    const backMat = new THREE.MeshStandardMaterial({ color: 0x06b6d4, roughness: 0.35, metalness: 0.18, emissive: 0x083344, emissiveIntensity: 0.35 });
+    const cuffMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.55, metalness: 0.1 });
+    const sleeveMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.6 });
+
+    const makeHand = (sign) => {
+      const hand = new THREE.Group();
+      // Önkol / forma kolu
+      const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.052, 0.36, 10), sleeveMat);
+      arm.rotation.x = Math.PI * 0.48;
+      arm.position.set(sign * 0.02, -0.05, 0.22);
+      hand.add(arm);
+      // Bilek bandı
+      const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.048, 0.07, 10), cuffMat);
+      cuff.rotation.x = Math.PI * 0.48;
+      cuff.position.set(0, -0.01, 0.05);
+      hand.add(cuff);
+      // Avuç içi (beyaz lateks)
+      const palm = new THREE.Mesh(new THREE.BoxGeometry(0.115, 0.135, 0.045), palmMat);
+      palm.position.set(0, 0.03, -0.04);
+      hand.add(palm);
+      // Eldiven sırtı (neon camgöbeği)
+      const back = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.125, 0.024), backMat);
+      back.position.set(0, 0.03, -0.068);
+      hand.add(back);
+      // Parmak uçları bloğu (hafif öne kıvrık)
+      const fingers = new THREE.Mesh(new THREE.BoxGeometry(0.108, 0.09, 0.038), palmMat);
+      fingers.position.set(0, 0.125, -0.052);
+      fingers.rotation.x = 0.24;
+      hand.add(fingers);
+      // Başparmak (içe doğru)
+      const thumb = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.075, 0.038), palmMat);
+      thumb.position.set(-sign * 0.072, 0.035, -0.038);
+      thumb.rotation.z = sign * 0.55;
+      hand.add(thumb);
+
+      hand.position.set(sign * 0.32, -0.27, -0.58);
+      hand.rotation.set(0.28, -sign * 0.32, -sign * 0.14);
+      return hand;
+    };
+
+    this._gkLeftHand = makeHand(-1);
+    this._gkRightHand = makeHand(1);
+    root.add(this._gkLeftHand, this._gkRightHand);
+    this.camera.add(root);
+    this._gkGlovesGroup = root;
+  }
+
   _updateCamera(bx, bz, humanP, dt, isLobby) {
     if (isLobby) {
+      if (this._gkGlovesGroup) this._gkGlovesGroup.visible = false;
+      if (Math.abs(this.camera.fov - 44) > 0.2) {
+        this.camera.fov = 44;
+        this.camera.updateProjectionMatrix();
+      }
       const ang = this._time * 0.14;
       this._camTarget.set(Math.sin(ang) * 14.0, 22.0, Math.cos(ang) * 28.0);
       this._camLook.set(bx * 0.35, 0.4, bz * 0.35);
@@ -1335,13 +1395,42 @@ export class Arena3D {
       this._camTarget.z = this._camLook.z + (this._camTarget.z - this._camLook.z) * pull;
     }
 
-    const smooth = Math.min(1, dt * (isGkPov ? 14.0 : 6.5));
+    const smooth = 1 - Math.exp(-(isGkPov ? 14.0 : 6.5) * dt);
     this.camera.position.lerp(this._camTarget, smooth);
 
     if (this._camShake > 0.005) {
       this.camera.position.x += (Math.random() - 0.5) * this._camShake;
       this.camera.position.y += (Math.random() - 0.5) * this._camShake * 0.6;
       this._camShake = Math.max(0, this._camShake - dt * 1.8);
+    }
+
+    // 1. şahıs kaleci kamerasında geniş açı (62° FOV) + canlı 3D eldiven animasyonu
+    const targetFov = isGkPov && !this._fkCamOn ? 62 : 44;
+    if (Math.abs(this.camera.fov - targetFov) > 0.15) {
+      this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 8.0);
+      this.camera.updateProjectionMatrix();
+    }
+    if (this._gkGlovesGroup) {
+      const showGloves = Boolean(isGkPov && !this._fkCamOn);
+      this._gkGlovesGroup.visible = showGloves;
+      if (showGloves && humanP) {
+        const diving = humanP.diveTimer > 0;
+        const holding = humanP.hasBall;
+        const breathe = Math.sin(this._time * 3.4) * 0.014;
+        const reachZ = diving ? -0.84 : (holding ? -0.52 : -0.58);
+        const reachY = diving ? (humanP.diveUpNow ? -0.08 : -0.22) : (holding ? -0.22 : -0.27 + breathe);
+        const spreadX = diving ? 0.24 : (holding ? 0.18 : 0.32);
+        const lerpF = Math.min(1, dt * 14.0);
+        this._gkLeftHand.position.x += (-spreadX - this._gkLeftHand.position.x) * lerpF;
+        this._gkLeftHand.position.y += (reachY - this._gkLeftHand.position.y) * lerpF;
+        this._gkLeftHand.position.z += (reachZ - this._gkLeftHand.position.z) * lerpF;
+        this._gkRightHand.position.x += (spreadX - this._gkRightHand.position.x) * lerpF;
+        this._gkRightHand.position.y += (reachY - this._gkRightHand.position.y) * lerpF;
+        this._gkRightHand.position.z += (reachZ - this._gkRightHand.position.z) * lerpF;
+        const pitch = diving ? -0.18 : (holding ? 0.12 : 0.28);
+        this._gkLeftHand.rotation.x += (pitch - this._gkLeftHand.rotation.x) * lerpF;
+        this._gkRightHand.rotation.x += (pitch - this._gkRightHand.rotation.x) * lerpF;
+      }
     }
 
     this.camera.lookAt(this._camLook);

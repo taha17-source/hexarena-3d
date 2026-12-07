@@ -192,20 +192,42 @@ export const Sfx = {
   kick(power = 0.55) {
     if (!ensurePlayable()) return;
     const p = Math.max(0.2, Math.min(1, Number(power) || 0.55));
+    // Layer 1 — leather contact snap (bright, very short)
     playFilteredNoise({
-      duration: 0.075,
+      duration: 0.045,
       filterType: 'bandpass',
-      freqStart: 1600 + p * 600,
-      freqEnd: 420,
-      q: 1.1,
+      freqStart: 2200 + p * 900,
+      freqEnd: 800,
+      q: 1.6,
+      peakGain: 0.2 + p * 0.16,
+      attack: 0.0015,
+    });
+    // Layer 2 — leather-thump body (mid punch, gives the "boot on ball" weight)
+    playFilteredNoise({
+      startOffset: 0.004,
+      duration: 0.09,
+      filterType: 'bandpass',
+      freqStart: 1400 + p * 500,
+      freqEnd: 380,
+      q: 0.9,
       peakGain: 0.24 + p * 0.18,
     });
+    // Layer 3 — low sub-kick punch (thump chest)
     playTone({
       duration: 0.13 + p * 0.05,
       type: 'sine',
       freqStart: 135 + p * 35,
       freqEnd: 48,
       peakGain: 0.32 + p * 0.2,
+    });
+    playTone({
+      startOffset: 0.002,
+      duration: 0.16 + p * 0.06,
+      type: 'sine',
+      freqStart: 82 + p * 18,
+      freqEnd: 30,
+      peakGain: 0.18 + p * 0.16,
+      attack: 0.004,
     });
   },
 
@@ -214,6 +236,16 @@ export const Sfx = {
    */
   boom() {
     if (!ensurePlayable()) return;
+    // Air crack — swept lowpass burst with a sharper initial transient
+    playFilteredNoise({
+      duration: 0.05,
+      filterType: 'highpass',
+      freqStart: 3600,
+      freqEnd: 1400,
+      q: 1.2,
+      peakGain: 0.24,
+      attack: 0.0015,
+    });
     playFilteredNoise({
       duration: 0.18,
       filterType: 'lowpass',
@@ -222,12 +254,23 @@ export const Sfx = {
       q: 0.8,
       peakGain: 0.42,
     });
+    // Sub-kick core
     playTone({
       duration: 0.34,
       type: 'sine',
       freqStart: 115,
       freqEnd: 36,
       peakGain: 0.52,
+    });
+    // Deep sub layer for AAA "chest" punch
+    playTone({
+      startOffset: 0.006,
+      duration: 0.42,
+      type: 'sine',
+      freqStart: 68,
+      freqEnd: 26,
+      peakGain: 0.3,
+      attack: 0.005,
     });
     playTone({
       duration: 0.18,
@@ -243,6 +286,16 @@ export const Sfx = {
    */
   clang() {
     if (!ensurePlayable()) return;
+    // Post contact click
+    playFilteredNoise({
+      duration: 0.035,
+      filterType: 'bandpass',
+      freqStart: 3200,
+      freqEnd: 2000,
+      q: 2.2,
+      peakGain: 0.22,
+      attack: 0.001,
+    });
     playFilteredNoise({
       duration: 0.05,
       filterType: 'highpass',
@@ -251,11 +304,15 @@ export const Sfx = {
       q: 1.5,
       peakGain: 0.28,
     });
+    // Resonant metallic ring — rich inharmonic partial bank (cross-frame beat)
     const partials = [
-      { f: 392, g: 0.22, d: 0.42 },
-      { f: 628, g: 0.18, d: 0.36 },
-      { f: 985, g: 0.13, d: 0.28 },
-      { f: 1470, g: 0.09, d: 0.2 },
+      { f: 392, g: 0.22, d: 0.6 },
+      { f: 628, g: 0.19, d: 0.5 },
+      { f: 733, g: 0.1, d: 0.44 },
+      { f: 985, g: 0.14, d: 0.4 },
+      { f: 1274, g: 0.08, d: 0.32 },
+      { f: 1470, g: 0.1, d: 0.3 },
+      { f: 2011, g: 0.06, d: 0.24 },
     ];
     for (let i = 0; i < partials.length; i++) {
       const p = partials[i];
@@ -263,11 +320,21 @@ export const Sfx = {
         duration: p.d,
         type: 'sine',
         freqStart: p.f,
-        freqEnd: p.f * 0.992,
+        freqEnd: p.f * 0.988,
         peakGain: p.g,
         attack: 0.002,
       });
     }
+    // Shimmer / harmonic tail as the metal settles
+    playTone({
+      startOffset: 0.01,
+      duration: 0.55,
+      type: 'triangle',
+      freqStart: 3140,
+      freqEnd: 2460,
+      peakGain: 0.05,
+      attack: 0.01,
+    });
   },
 
   /**
@@ -320,13 +387,44 @@ export const Sfx = {
       this._whistleBlast(0, 0.22, 2680);
       this._whistleBlast(0.29, 0.22, 2720);
       this._whistleBlast(0.58, 0.52, 2780);
+      // Final long blast — airy pea-rattle shimmer on top
+      playFilteredNoise({
+        startOffset: 0.58,
+        duration: 0.5,
+        filterType: 'bandpass',
+        freqStart: 3000,
+        freqEnd: 3400,
+        q: 6,
+        peakGain: 0.05,
+        attack: 0.03,
+      });
       return;
     }
     if (type === 'goal') {
       this._whistleBlast(0, 0.65, 2820);
+      playFilteredNoise({
+        startOffset: 0.02,
+        duration: 0.6,
+        filterType: 'bandpass',
+        freqStart: 3100,
+        freqEnd: 3500,
+        q: 6,
+        peakGain: 0.05,
+        attack: 0.03,
+      });
       return;
     }
     this._whistleBlast(0, 0.36, 2660);
+    playFilteredNoise({
+      startOffset: 0.01,
+      duration: 0.33,
+      filterType: 'bandpass',
+      freqStart: 3050,
+      freqEnd: 3300,
+      q: 6,
+      peakGain: 0.045,
+      attack: 0.025,
+    });
   },
 
   _whistleBlast(startOffset, duration, baseFreq) {
@@ -334,25 +432,67 @@ export const Sfx = {
     const now = ctx.currentTime + startOffset;
     const end = now + duration;
 
+    // Dual-tone core (two detuned pipes) + breath noise + pea-rattle AM LFO
     const osc1 = ctx.createOscillator();
     const osc2 = ctx.createOscillator();
+    const pipeLfo = ctx.createOscillator();
+    const peaOsc = ctx.createOscillator();
     const lfo = ctx.createOscillator();
     const lfoGain = ctx.createGain();
+    const peaDepth = ctx.createGain();
     const gain = ctx.createGain();
 
     osc1.type = 'sine';
     osc2.type = 'triangle';
     osc1.frequency.setValueAtTime(baseFreq * 0.94, now);
     osc1.frequency.exponentialRampToValueAtTime(baseFreq, now + 0.04);
+    // Dual-tone warble: second pipe slowly glides up in pitch (peer/pierce feel)
     osc2.frequency.setValueAtTime(baseFreq * 1.03, now);
+    osc2.frequency.linearRampToValueAtTime(baseFreq * 1.055, end - 0.02);
 
+    // Primary trill — pitch vibrato (~34 Hz + slight drift)
     lfo.type = 'sine';
     lfo.frequency.setValueAtTime(34, now);
+    lfo.frequency.linearRampToValueAtTime(42, end);
     lfoGain.gain.setValueAtTime(65, now);
+
+    // Secondary slow second-tone warble (dual-tone beat)
+    pipeLfo.type = 'sine';
+    pipeLfo.frequency.setValueAtTime(6.5, now);
+
+    // Pea-rattle amplitude tremolo (filtered texture on the pipe tone)
+    peaOsc.type = 'sine';
+    peaOsc.frequency.setValueAtTime(58, now);
+    peaDepth.gain.setValueAtTime(0.05, now);
 
     lfo.connect(lfoGain);
     lfoGain.connect(osc1.frequency);
     lfoGain.connect(osc2.frequency);
+    pipeLfo.connect(gain.gain);
+    peaOsc.connect(peaDepth);
+    peaDepth.connect(gain.gain);
+
+    // Breath pipe air — bandpass noise glued to the whistle envelope
+    if (noiseBuffer) {
+      const air = ctx.createBufferSource();
+      air.buffer = noiseBuffer;
+      air.loop = true;
+      const airFilter = ctx.createBiquadFilter();
+      airFilter.type = 'bandpass';
+      airFilter.frequency.setValueAtTime(baseFreq * 1.15, now);
+      airFilter.Q.setValueAtTime(4, now);
+      const airGain = ctx.createGain();
+      airGain.gain.setValueAtTime(0.0001, now);
+      airGain.gain.linearRampToValueAtTime(0.05, now + 0.03);
+      airGain.gain.setValueAtTime(0.045, end - 0.06);
+      airGain.gain.exponentialRampToValueAtTime(0.0001, end);
+      air.connect(airFilter);
+      airFilter.connect(airGain);
+      airGain.connect(gain.gain);
+      air.start(now, Math.random() * 1.4);
+      air.stop(end + 0.02);
+      osc1.onended = () => safeDisconnect(air, airFilter, airGain);
+    }
 
     gain.gain.setValueAtTime(0.0001, now);
     gain.gain.linearRampToValueAtTime(0.22, now + 0.025);
@@ -364,13 +504,17 @@ export const Sfx = {
     gain.connect(masterGain);
 
     lfo.start(now);
+    pipeLfo.start(now);
+    peaOsc.start(now);
     osc1.start(now);
     osc2.start(now);
 
     lfo.stop(end + 0.02);
+    pipeLfo.stop(end + 0.02);
+    peaOsc.stop(end + 0.02);
     osc1.stop(end + 0.02);
     osc2.stop(end + 0.02);
-    osc1.onended = () => safeDisconnect(lfo, lfoGain, osc1, osc2, gain);
+    osc1.onended = () => safeDisconnect(lfo, pipeLfo, peaOsc, lfoGain, peaDepth, osc1, osc2, gain);
   },
 
   /**
@@ -379,17 +523,21 @@ export const Sfx = {
   crowd(type = 'near-miss') {
     if (!ensurePlayable()) return;
     const isGoal = type === 'goal';
-    const duration = isGoal ? 2.4 : 0.75;
-    playFilteredNoise({
-      duration,
-      filterType: 'bandpass',
-      freqStart: isGoal ? 520 : 420,
-      freqEnd: isGoal ? 1150 : 680,
-      q: 0.65,
-      peakGain: isGoal ? 0.42 : 0.22,
-      attack: isGoal ? 0.14 : 0.06,
-    });
+    const isSave = type === 'save';
+    const duration = isGoal ? 2.4 : isSave ? 1.5 : 0.75;
+
     if (isGoal) {
+      // Intake gasp → full roar swell
+      playFilteredNoise({
+        duration,
+        filterType: 'bandpass',
+        freqStart: 520,
+        freqEnd: 1150,
+        q: 0.65,
+        peakGain: 0.42,
+        attack: 0.14,
+      });
+      // Chest-filling low roar body
       playFilteredNoise({
         startOffset: 0.15,
         duration: 2.1,
@@ -400,7 +548,94 @@ export const Sfx = {
         peakGain: 0.28,
         attack: 0.2,
       });
+      // Bright filtered roar top layer (crowd "aah")
+      playFilteredNoise({
+        startOffset: 0.22,
+        duration: 2.05,
+        filterType: 'bandpass',
+        freqStart: 1500,
+        freqEnd: 2400,
+        q: 1.1,
+        peakGain: 0.16,
+        attack: 0.28,
+      });
+      // Sustained rumble tail as the roar settles
+      playFilteredNoise({
+        startOffset: 0.9,
+        duration: 1.5,
+        filterType: 'lowpass',
+        freqStart: 420,
+        freqEnd: 260,
+        q: 0.6,
+        peakGain: 0.18,
+        attack: 0.3,
+      });
+      // Subtle "clap/chant" pulse bed
+      playTone({
+        startOffset: 0.5,
+        duration: 1.3,
+        type: 'triangle',
+        freqStart: 118,
+        freqEnd: 96,
+        peakGain: 0.03,
+        attack: 0.35,
+      });
+      return;
     }
+
+    if (isSave) {
+      // Sharp "ooooh" rise + warm body for a great save
+      playFilteredNoise({
+        duration,
+        filterType: 'bandpass',
+        freqStart: 420,
+        freqEnd: 900,
+        q: 0.8,
+        peakGain: 0.26,
+        attack: 0.07,
+      });
+      playFilteredNoise({
+        startOffset: 0.1,
+        duration: 1.3,
+        filterType: 'lowpass',
+        freqStart: 760,
+        freqEnd: 380,
+        q: 0.7,
+        peakGain: 0.2,
+        attack: 0.16,
+      });
+      playFilteredNoise({
+        startOffset: 0.16,
+        duration: 1.2,
+        filterType: 'bandpass',
+        freqStart: 1300,
+        freqEnd: 1900,
+        q: 1.2,
+        peakGain: 0.09,
+        attack: 0.2,
+      });
+      return;
+    }
+
+    playFilteredNoise({
+      duration,
+      filterType: 'bandpass',
+      freqStart: 420,
+      freqEnd: 680,
+      q: 0.65,
+      peakGain: 0.22,
+      attack: 0.06,
+    });
+    playFilteredNoise({
+      startOffset: 0.06,
+      duration: 0.62,
+      filterType: 'bandpass',
+      freqStart: 1100,
+      freqEnd: 1600,
+      q: 1.2,
+      peakGain: 0.07,
+      attack: 0.12,
+    });
   },
 
   /**

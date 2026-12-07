@@ -174,20 +174,32 @@ async def broadcast_room_list() -> None:
         LOBBY_SOCKETS.pop(pid, None)
 
 
-async def broadcast_room(room: Room, payload: Dict[str, Any], exclude: Optional[str] = None) -> None:
-    msg = json.dumps(payload, separators=(",", ":"))
-    dead: List[str] = []
-    for pid, p in list(room.players.items()):
-        if pid == exclude:
-            continue
-        try:
-            await p.ws.send_text(msg)
-        except Exception:
-            dead.append(pid)
+async def _safe_send(ws: WebSocket, msg: str, timeout: float = 0.08) -> bool:
+    try:
+        await asyncio.wait_for(ws.send_text(msg), timeout=timeout)
+        return True
+    except Exception:
+        return False
+
+
+async def broadcast_room_raw(room: Room, raw_msg: str, exclude: Optional[str] = None) -> None:
+    targets = [(pid, p) for pid, p in list(room.players.items()) if pid != exclude]
+    if not targets:
+        return
+    results = await asyncio.gather(
+        *(_safe_send(p.ws, raw_msg, 0.08) for _, p in targets),
+        return_exceptions=True,
+    )
+    dead = [pid for (pid, _), ok in zip(targets, results) if ok is not True]
     for pid in dead:
         room.players.pop(pid, None)
     if not room.players:
         ROOMS.pop(room.code, None)
+
+
+async def broadcast_room(room: Room, payload: Dict[str, Any], exclude: Optional[str] = None) -> None:
+    msg = json.dumps(payload, separators=(",", ":"))
+    await broadcast_room_raw(room, msg, exclude=exclude)
 
 
 def _extract_token(authorization: Optional[str]) -> str:
@@ -528,7 +540,8 @@ async def ws_endpoint(ws: WebSocket) -> None:
                 continue
 
             if mtype == "snapshot" and pid == current_room.host_id:
-                await broadcast_room(current_room, data, exclude=pid)
+                # Zero re-serialization & parallel non-blocking fan-out: eliminates online stutter/HOL blocking
+                await broadcast_room_raw(current_room, raw, exclude=pid)
                 continue
 
     except WebSocketDisconnect:
@@ -542,6 +555,10 @@ async def ws_endpoint(ws: WebSocket) -> None:
 
 if SRC_DIR.exists():
     app.mount("/src", StaticFiles(directory=str(SRC_DIR)), name="src")
+
+ASSETS_DIR = SRC_DIR.parent / "assets"
+if ASSETS_DIR.exists():
+    app.mount("/assets", StaticFiles(directory=str(ASSETS_DIR)), name="assets")
 
 
 if __name__ == "__main__":

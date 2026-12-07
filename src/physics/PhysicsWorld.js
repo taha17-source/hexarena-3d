@@ -588,33 +588,56 @@ export class PhysicsWorld {
         continue;
       }
 
-      // Shoot / finesse charge handling
+      // Shoot / finesse charge handling (parmak bırakılana kadar patlamaz; swipe çakışmaz)
       const shootHeld = inp.shootHeld;
       const finesseHeld = inp.finesseHeld;
-      let autoShoot = false;
       if ((shootHeld || finesseHeld || (inp.pressHeld && p.hasBall)) && (p.hasBall || this._canOneTouch(p))) {
         p.kickCharge = Math.min(1, p.kickCharge + dt / PHYSICS.KICK_CHARGE_TIME);
-        if (p.kickCharge >= 0.999) {
-          autoShoot = true;
-        }
       }
-      const shootReleased = autoShoot || inp.shootJustReleased || (p.prevShootHeld && !shootHeld);
+      const shootReleased = inp.shootJustReleased || (p.prevShootHeld && !shootHeld);
       // Finesse fires on its own button release, or as a modifier released together with shoot
       const finesseReleased = inp.finesseJustReleased || (finesseHeld && shootReleased);
       p.shootHeld = shootHeld;
       p.prevShootHeld = shootHeld;
 
-      // Kaleci atlayışı: yana patlama + erişim artışı (yukarı/aşağı seçimli)
-      if (!p.hasBall && p.isGK && inp.divePressed && p.diveCooldown <= 0 && p.stunTimer <= 0) {
+      // Kaleci atlayışı: insan kalecide ŞUT/PAS/ATLA tuşlarının hepsi akıllı kurtarış atlayışı yapar!
+      const gkDiveTrigger = p.isGK && !p.hasBall && (inp.divePressed || (p.isHuman && (inp.shootJustPressed || inp.passPressed)));
+      if (gkDiveTrigger && p.diveCooldown <= 0 && p.stunTimer <= 0) {
+        const b = this.ball;
         const dmLen = Math.hypot(inp.moveX, inp.moveZ);
-        let ddx = p.facingX;
-        let ddz = p.facingZ;
-        if (dmLen > 0.1) { ddx = inp.moveX / dmLen; ddz = inp.moveZ / dmLen; }
-        const upDive = Boolean(inp.diveUp);
-        p.vx += ddx * (upDive ? 5.5 : 9.5);
-        p.vz += ddz * (upDive ? 5.5 : 9.5);
-        p.diveTimer = 0.35;
-        p.diveCooldown = 0.9;
+        let ddx = dmLen > 0.1 ? inp.moveX / dmLen : 0;
+        let ddz = dmLen > 0.1 ? inp.moveZ / dmLen : (b.z >= p.z ? 1 : -1);
+        let upDive = Boolean(inp.diveUp);
+        // İnsan kaleciye akıllı şut takip asisti: top kaleye geliyorsa iniş noktasına doğru kanat aç
+        if (p.isHuman) {
+          const toMe = (p.x - b.x) * b.vx > 0;
+          let targetZ = b.z;
+          let predY = b.y;
+          if (toMe && Math.abs(b.vx) > 2.5) {
+            const tArr = Math.max(0, Math.min(0.85, (p.x - b.x) / b.vx));
+            targetZ = Math.max(-PITCH.GOAL_HALF_W + 0.25, Math.min(PITCH.GOAL_HALF_W - 0.25, b.z + b.vz * tArr));
+            predY = Math.max(0, b.y + b.vy * tArr - 0.5 * PHYSICS.BALL_GRAVITY * tArr * tArr);
+          }
+          const dzBall = targetZ - p.z;
+          const bSignZ = Math.abs(dzBall) > 0.15 ? Math.sign(dzBall) : ddz;
+          if (dmLen > 0.15) {
+            // Oyuncunun seçtiği yön + topa manyetik düzeltme
+            ddz = ddz * 0.45 + bSignZ * 0.55;
+            ddx *= 0.45;
+          } else {
+            ddx = 0;
+            ddz = bSignZ;
+          }
+          const dl = Math.hypot(ddx, ddz) || 1;
+          ddx /= dl;
+          ddz /= dl;
+          if (predY > 1.25 || b.y > 1.35 || b.vy > 2.8) upDive = true;
+        }
+        const diveBoost = p.isHuman ? 12.8 : (upDive ? 7.5 : 10.5);
+        p.vx = ddx * diveBoost;
+        p.vz = ddz * diveBoost;
+        p.diveTimer = p.isHuman ? 0.44 : 0.36;
+        p.diveCooldown = p.isHuman ? 0.52 : 0.85;
         p.diveUpNow = upDive;
         p.kickAnim = 1.0;
         this._emit('onSkill', p.x, 0.6, p.z, 0.5, 0, p.team, p.index, -1, false, false, false);
@@ -1135,14 +1158,14 @@ export class PhysicsWorld {
     p.facingZ = kz;
 
     const speed = PHYSICS.SHOT_MIN_SPEED + (PHYSICS.SHOT_MAX_SPEED - PHYSICS.SHOT_MIN_SPEED) * c;
-    // Normal şut: basılı tutma gücüne göre top havalanır; %85+ abartılırsa üstten auta gider
+    // Normal şut (g=13.8): kısa basış yerden, %60-82 üst köşeye, %82+ aşırı basınca üst direğin üzerinden aut!
     let vy;
-    if (c < 0.25) {
-      vy = 0.6 + c * 3.2;
-    } else if (c <= 0.85) {
-      vy = 1.4 + ((c - 0.25) / 0.60) * 5.4;
+    if (c < 0.22) {
+      vy = 0.7 + c * 3.6;
+    } else if (c <= 0.82) {
+      vy = 1.5 + ((c - 0.22) / 0.60) * 6.8;
     } else {
-      vy = 7.4 + ((c - 0.85) / 0.15) * 4.8;
+      vy = 10.5 + ((c - 0.82) / 0.18) * 5.0;
     }
     this._releaseBall(p, kx, kz, speed, vy, 0, -1, false, false, 'power');
   }
@@ -1185,8 +1208,8 @@ export class PhysicsWorld {
     p.facingZ = kz;
 
     const speed = PHYSICS.FINESSE_MIN_SPEED + (PHYSICS.FINESSE_MAX_SPEED - PHYSICS.FINESSE_MIN_SPEED) * c;
-    // Finesse keeps a lower, dipping arc (2.5-3.5m peak) - enough to clear bodies but still fit under the bar.
-    const vy = 1.4 + c * 2.6;
+    // Plase: yerden hafif kalkıp üst köşeye kavisle iner (g=13.8 ile 1.2m-2.4m zirve)
+    const vy = 3.2 + c * 4.6;
     this._releaseBall(p, kx, kz, speed, vy, spinY, -1, false, false, 'finesse');
   }
 
@@ -1198,6 +1221,7 @@ export class PhysicsWorld {
       this.lastShotSpeedKmh = Math.round(speed * 3.6);
     } else {
       p.stats.passes++;
+      this.lastShotSpeedKmh = 0;
     }
     if (this.lastTouchIndex !== p.index) {
       this.prevTouchIndex = this.lastTouchIndex;
@@ -1241,16 +1265,19 @@ export class PhysicsWorld {
           this.players[b.carrierIndex].team !== p.team;
         if (jockeying) accel *= 0.90;
 
-        p.vx = p.vx * playerDamp + mx * accel * dt;
-        p.vz = p.vz * playerDamp + mz * accel * dt;
+        const effDamp = (p.skillTimer > 0 || p.diveTimer > 0) ? Math.pow(0.95, dt * 60) : playerDamp;
+        p.vx = p.vx * effDamp + mx * accel * dt;
+        p.vz = p.vz * effDamp + mz * accel * dt;
 
         let maxSpd = PHYSICS.PLAYER_BASE_SPEED * speedScale;
+        if (p.isGK && p.isHuman) maxSpd *= 1.18; // insan kaleci çizgide daha çevik
         if (p.hasBall) maxSpd *= PHYSICS.DRIBBLE_SPEED_MULT;
         if (inp.sprintHeld && !p.sprintExhausted && p.stamina > 0.5) {
           maxSpd *= PHYSICS.PLAYER_SPRINT_MULT;
         }
         if (jockeying) maxSpd *= 0.84;
-        if (p.skillTimer > 0) maxSpd += 7.0; // çalım patlaması hız tavanını aşar
+        if (p.skillTimer > 0) maxSpd += 8.5; // çalım patlaması oyuncu + topu birlikte ileri fırlatır
+        if (p.diveTimer > 0) maxSpd += 6.5; // kaleci uçuş hızı tavanı aşar
         const spd = Math.hypot(p.vx, p.vz);
         if (spd > maxSpd) {
           const s = maxSpd / spd;
@@ -1296,12 +1323,12 @@ export class PhysicsWorld {
             const tsl = Math.hypot(tsx, tsz) || 1;
             behindFoul = (c.facingX * tsx + c.facingZ * tsz) / tsl < -0.3;
           }
-          // Topa ulaşan kayma temizdir: faul stun'ı verme; top çalma ayrıca işlenir.
-          if (Math.hypot(b.x - p.x, b.z - p.z) <= PHYSICS.SLIDE_REACH && !behindFoul) continue;
-          // Sert müdahale (topu ıskalayıp adama girdi): kurban 1sn yerde kalır.
-          // Ceza sahası içindeyse penaltı, dışındaysa serbest vuruş (kayma başına bir kez).
-          opp.stunTimer = 1.0;
-          opp.contestCooldown = Math.max(opp.contestCooldown, 0.9);
+          // Temiz müdahale yalnız topa rakibin gövdesinden belirgin biçimde daha yakınsan ve önden kayıyorsan geçerlidir.
+          const distBall = Math.hypot(b.x - p.x, b.z - p.z);
+          if (distBall < dist - 0.18 && distBall <= 0.95 && !behindFoul) continue;
+          // Sert müdahale (adama kaydı): kurban 2 saniye yerde kalır; ceza sahasındaysa penaltı, dışındaysa frikik!
+          opp.stunTimer = 2.0;
+          opp.contestCooldown = Math.max(opp.contestCooldown, 1.5);
           if (!p.penaltyEmitted) {
             p.penaltyEmitted = true;
             p.slideTimer = 0; // faul: kayma burada biter, top tekrar çalınamaz
@@ -1545,9 +1572,11 @@ export class PhysicsWorld {
       return;
     }
 
-    if (p.diveTimer > 0) reachY = p.diveUpNow ? 3.05 : 1.95;
-    const trapDist = p.r + b.r + PHYSICS.CONTROL_REACH + (p.diveTimer > 0 && !p.diveUpNow ? 0.3 : 0);
-    const blockDist = p.isGK ? p.r + b.r + 0.16 : p.r + b.r;
+    if (p.diveTimer > 0) reachY = p.isHuman ? 3.15 : (p.diveUpNow ? 3.05 : 2.15);
+    else if (p.isGK && p.isHuman) reachY = Math.max(reachY, 2.55);
+    const humanGkBonus = p.isGK && p.isHuman ? (p.diveTimer > 0 ? 0.65 : 0.28) : 0;
+    const trapDist = p.r + b.r + PHYSICS.CONTROL_REACH + (p.diveTimer > 0 && !p.diveUpNow ? 0.3 : 0) + humanGkBonus;
+    const blockDist = p.isGK ? p.r + b.r + 0.18 + humanGkBonus : p.r + b.r;
     if (dist > Math.max(trapDist, blockDist) || b.y > reachY) return;
     
     const bSpd = Math.hypot(b.vx, b.vz);
@@ -1626,77 +1655,49 @@ export class PhysicsWorld {
     const r = ent.r;
     const maxZ = PITCH.HALF_H - r;
     const maxX = PITCH.HALF_W - r;
-    // Players tuck inside the goal band so they never slide into the net.
-    const inGoalBand = isPlayer || Math.abs(ent.z) < PITCH.GOAL_HALF_W;
 
-    // Side walls. The ball bounces off the touchline below a critical velocity;
-    // above it the out-of-play check awards the throw-in instead.
-    if (ent.z < -maxZ) {
-      ent.z = -maxZ;
-      if (ent.vz < 0) {
-        const imp = -ent.vz;
-        if (isPlayer || imp <= 8.5) {
-          ent.vz = -ent.vz * restitution;
-          if (!isPlayer && imp > 3.5) this._emit('onWallHit', ent.x, ent.y, -PITCH.HALF_H, Math.min(1, imp / 22), 0, '', -1, -1, false, false, false);
-        }
+    if (isPlayer) {
+      // Oyuncular saha sınırlarında ve kale çizgisinde tutulur (ağların içine kaymaz)
+      if (ent.z < -maxZ) {
+        ent.z = -maxZ;
+        if (ent.vz < 0) ent.vz = -ent.vz * restitution;
+      } else if (ent.z > maxZ) {
+        ent.z = maxZ;
+        if (ent.vz > 0) ent.vz = -ent.vz * restitution;
       }
-    } else if (ent.z > maxZ) {
-      ent.z = maxZ;
-      if (ent.vz > 0) {
-        const imp = ent.vz;
-        if (isPlayer || imp <= 8.5) {
-          ent.vz = -ent.vz * restitution;
-          if (!isPlayer && imp > 3.5) this._emit('onWallHit', ent.x, ent.y, PITCH.HALF_H, Math.min(1, imp / 22), 0, '', -1, -1, false, false, false);
-        }
-      }
-    }
-
-    // Rounded corners
-    if (Math.abs(ent.x) > CORNER_CX && Math.abs(ent.z) > CORNER_CZ) {
-      const cx = ent.x > 0 ? CORNER_CX : -CORNER_CX;
-      const cz = ent.z > 0 ? CORNER_CZ : -CORNER_CZ;
-      const dx = ent.x - cx;
-      const dz = ent.z - cz;
-      const maxCornerR = PITCH.CORNER_RADIUS - r;
-      const dist = Math.hypot(dx, dz);
-      if (dist > maxCornerR && dist > 1e-6) {
-        const nx = dx / dist;
-        const nz = dz / dist;
-        ent.x = cx + nx * maxCornerR;
-        ent.z = cz + nz * maxCornerR;
-        const vn = ent.vx * nx + ent.vz * nz;
-        if (vn > 0) {
-          ent.vx -= (1 + restitution) * vn * nx;
-          ent.vz -= (1 + restitution) * vn * nz;
-        }
-      }
-    }
-
-    // End walls & Goal pockets. Same rule as the touchline: the ball rebounds
-    // only when slow; fast balls escape for the goal-kick / corner check.
-    if (!inGoalBand) {
       if (ent.x < -maxX) {
         ent.x = -maxX;
-        if (ent.vx < 0) {
-          const imp = -ent.vx;
-          if (isPlayer || (imp <= 8.5 && Math.hypot(ent.vz, ent.vy) <= 8.5)) {
-            ent.vx = -ent.vx * restitution;
-            if (!isPlayer && imp > 3.5) this._emit('onWallHit', -PITCH.HALF_W, ent.y, ent.z, Math.min(1, imp / 22), 0, '', -1, -1, false, false, false);
-          }
-        }
+        if (ent.vx < 0) ent.vx = -ent.vx * restitution;
       } else if (ent.x > maxX) {
         ent.x = maxX;
-        if (ent.vx > 0) {
-          const imp = ent.vx;
-          if (isPlayer || (imp <= 8.5 && Math.hypot(ent.vz, ent.vy) <= 8.5)) {
-            ent.vx = -ent.vx * restitution;
-            if (!isPlayer && imp > 3.5) this._emit('onWallHit', PITCH.HALF_W, ent.y, ent.z, Math.min(1, imp / 22), 0, '', -1, -1, false, false, false);
+        if (ent.vx > 0) ent.vx = -ent.vx * restitution;
+      }
+      if (Math.abs(ent.x) > CORNER_CX && Math.abs(ent.z) > CORNER_CZ) {
+        const cx = ent.x > 0 ? CORNER_CX : -CORNER_CX;
+        const cz = ent.z > 0 ? CORNER_CZ : -CORNER_CZ;
+        const dx = ent.x - cx;
+        const dz = ent.z - cz;
+        const maxCornerR = PITCH.CORNER_RADIUS - r;
+        const dist = Math.hypot(dx, dz);
+        if (dist > maxCornerR && dist > 1e-6) {
+          const nx = dx / dist;
+          const nz = dz / dist;
+          ent.x = cx + nx * maxCornerR;
+          ent.z = cz + nz * maxCornerR;
+          const vn = ent.vx * nx + ent.vz * nz;
+          if (vn > 0) {
+            ent.vx -= (1 + restitution) * vn * nx;
+            ent.vz -= (1 + restitution) * vn * nz;
           }
         }
       }
-    } else {
-      // Ball / player inside the goal pocket
-      // Inside goal pocket
+      return;
+    }
+
+    // TOP: Taç, korner ve aut (üstten aut dahil) çizgilerini serbestçe aşabilmeli;
+    // yalnız kale ağının içine (çerçeve yüksekliğinde) girdiğinde arka/yan ağlara çarpıp durur.
+    const insideGoalFrame = Math.abs(ent.z) < PITCH.GOAL_HALF_W && ent.y <= PITCH.GOAL_HEIGHT + 0.15;
+    if (insideGoalFrame && Math.abs(ent.x) > PITCH.HALF_W) {
       const backLimit = GOAL_BACK_X - r;
       if (ent.x < -backLimit) {
         ent.x = -backLimit;
@@ -1705,16 +1706,13 @@ export class PhysicsWorld {
         ent.x = backLimit;
         if (ent.vx > 0) ent.vx = -ent.vx * 0.25;
       }
-
-      if (Math.abs(ent.x) > PITCH.HALF_W) {
-        const netSideLimit = PITCH.GOAL_HALF_W - r;
-        if (ent.z < -netSideLimit) {
-          ent.z = -netSideLimit;
-          if (ent.vz < 0) ent.vz = -ent.vz * 0.25;
-        } else if (ent.z > netSideLimit) {
-          ent.z = netSideLimit;
-          if (ent.vz > 0) ent.vz = -ent.vz * 0.25;
-        }
+      const netSideLimit = PITCH.GOAL_HALF_W - r;
+      if (ent.z < -netSideLimit) {
+        ent.z = -netSideLimit;
+        if (ent.vz < 0) ent.vz = -ent.vz * 0.25;
+      } else if (ent.z > netSideLimit) {
+        ent.z = netSideLimit;
+        if (ent.vz > 0) ent.vz = -ent.vz * 0.25;
       }
     }
   }
@@ -1806,9 +1804,10 @@ export class PhysicsWorld {
       return;
     }
 
-    // End line (outside goal band): goal kick or corner
+    // End line (outside goal band OR sailed over crossbar): goal kick or corner
     const inBand = Math.abs(b.z) < PITCH.GOAL_HALF_W - 0.05;
-    if (!inBand && Math.abs(b.x) > PITCH.HALF_W + b.r) {
+    const overCrossbar = b.y > PITCH.GOAL_HEIGHT;
+    if ((!inBand || overCrossbar) && Math.abs(b.x) > PITCH.HALF_W + b.r) {
       const gx = b.x > 0 ? 1 : -1;
       const attacking = gx > 0 ? MATCH.TEAM_BLUE : MATCH.TEAM_RED;
       const defending = gx > 0 ? MATCH.TEAM_RED : MATCH.TEAM_BLUE;
@@ -2000,18 +1999,27 @@ export class PhysicsWorld {
     return out;
   }
 
-  applySnapshot(snap) {
+  applySnapshot(snap, prevAlpha = 1) {
     if (!snap) return;
+    const a = Math.max(0, Math.min(1, Number.isFinite(prevAlpha) ? prevAlpha : 1));
     this.scoreBlue = snap.sb ?? this.scoreBlue;
     this.scoreRed = snap.sr ?? this.scoreRed;
     const b = this.ball;
-    b.prevX = b.x;
-    b.prevY = b.y;
-    b.prevZ = b.z;
+    const curBx = b.prevX + (b.x - b.prevX) * a;
+    const curBy = b.prevY + (b.y - b.prevY) * a;
+    const curBz = b.prevZ + (b.z - b.prevZ) * a;
+    const nextBx = snap.bx ?? b.x;
+    const nextBy = snap.by ?? b.y;
+    const nextBz = snap.bz ?? b.z;
+    // Büyük ışınlanmalarda (santraya dönüş vb.) geriden çizgi çekmeden doğrudan oturt
+    const ballJump = Math.hypot(nextBx - curBx, nextBz - curBz) > 7.5;
+    b.prevX = ballJump ? nextBx : curBx;
+    b.prevY = ballJump ? nextBy : curBy;
+    b.prevZ = ballJump ? nextBz : curBz;
     b.carrierIndex = snap.ci ?? -1;
-    b.x = snap.bx ?? b.x;
-    b.y = snap.by ?? b.y;
-    b.z = snap.bz ?? b.z;
+    b.x = nextBx;
+    b.y = nextBy;
+    b.z = nextBz;
     b.vx = snap.bvx ?? b.vx;
     b.vz = snap.bvz ?? b.vz;
     b.lastPassTeam = snap.lpt ?? b.lastPassTeam;
@@ -2019,16 +2027,22 @@ export class PhysicsWorld {
       for (let i = 0; i < 6 && i < snap.p.length; i++) {
         const s = snap.p[i];
         const p = this.players[i];
-        p.prevX = p.x;
+        const curPx = p.prevX + (p.x - p.prevX) * a;
+        const curPz = p.prevZ + (p.z - p.prevZ) * a;
+        const nextPx = s[0];
+        const nextPz = s[1];
+        const pJump = Math.hypot(nextPx - curPx, nextPz - curPz) > 6.5;
+        p.prevX = pJump ? nextPx : curPx;
         p.prevY = p.y;
-        p.prevZ = p.z;
-        p.x = s[0];
-        p.z = s[1];
+        p.prevZ = pJump ? nextPz : curPz;
+        p.x = nextPx;
+        p.z = nextPz;
         p.vx = s[2];
         p.vz = s[3];
         p.facingX = s[4];
         p.facingZ = s[5];
         p.stamina = s[6];
+        p.speedNorm = Math.min(1.25, Math.hypot(p.vx, p.vz) / PHYSICS.PLAYER_BASE_SPEED);
         if (s.length > 7) {
           p.stats.goals = s[7] | 0;
           p.stats.assists = s[8] | 0;

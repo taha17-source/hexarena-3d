@@ -10,6 +10,14 @@
   --red-bright: #fb7185;
   --gold: #facc15;
   --emerald: #10b981;
+  /* Broadcast dark-glass tokens */
+  --neon-cyan: #22d3ee;
+  --neon-blue: #3b82f6;
+  --glass-hi: rgba(255, 255, 255, 0.08);
+  --glass-edge: rgba(34, 211, 238, 0.28);
+  --stadium-hero: url('/assets/hero-stadium.png');
+  --hero-overlay: linear-gradient(180deg, rgba(4, 8, 18, 0.72) 0%, rgba(5, 10, 22, 0.86) 58%, rgba(3, 6, 14, 0.94) 100%),
+    radial-gradient(120% 90% at 50% 0%, rgba(34, 211, 238, 0.14), transparent 62%);
 }
 
 * {
@@ -935,24 +943,27 @@ html, body { overscroll-behavior: none; }
 }
 
 
-/* Frikik şut butonu: skorboardun hemen altı, parlak ama küçük */
+/* Frikik/Penaltı şut butonu: şut tarzı çubuğunun hemen üstünde, skorbord çizgisiyle asla çakışmaz */
 .fk-shoot-btn {
   position: fixed;
-  top: calc(env(safe-area-inset-top) + 60px);
+  bottom: calc(max(18px, env(safe-area-inset-bottom, 0px)) + 54px);
   left: 50%;
   transform: translateX(-50%);
-  width: 64px;
-  height: 64px;
-  border-radius: 50%;
-  border: 2px solid rgba(255, 255, 255, 0.65);
-  background: radial-gradient(circle at 35% 30%, #fca5a5, #dc2626 72%);
+  padding: 10px 26px;
+  border-radius: 999px;
+  border: 2px solid rgba(255, 255, 255, 0.72);
+  background: linear-gradient(135deg, #ef4444, #b91c1c);
   color: #fff;
-  font-size: 28px;
+  font-size: 16px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
   line-height: 1;
   z-index: 46;
-  box-shadow: 0 6px 18px rgba(220, 38, 38, 0.55);
+  box-shadow: 0 6px 20px rgba(220, 38, 38, 0.58);
   cursor: pointer;
+  touch-action: manipulation;
 }
+.fk-shoot-btn.hidden { display: none !important; }
 .fk-shoot-btn:active { transform: translateX(-50%) scale(0.93); }
 /* Nişan ekranında çubuk alanı kapalı, diğer tuşlar gizli (sadece şut + güç) */
 .mobile-controls.fk-aiming #mcLeftZone { pointer-events: none; }
@@ -1036,4 +1047,212 @@ html, body { overscroll-behavior: none; }
 }
 .sp-timer-bar.urgent .sp-timer-fill {
   background: linear-gradient(90deg, #f97316, #ef4444);
+}
+
+/* =====================================================================
+   AAA Broadcast Polish — dark-glass / eFootball / UCL look
+   Purely visual (paint + shadow) layer: no layout metrics are changed.
+   ===================================================================== */
+
+/* Hero stadium atmosphere: .auth-card / .lobby-panel use a background image
+   under a dark gradient wash (::before) so foreground text keeps full contrast. */
+.auth-card,
+.lobby-panel {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background-color: rgba(9, 15, 27, 0.94);
+  background-image: var(--stadium-hero);
+  background-size: cover;
+  background-position: center 38%;
+  background-repeat: no-repeat;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  box-shadow:
+    0 24px 64px rgba(0, 0, 0, 0.7),
+    0 0 0 1px rgba(34, 211, 238, 0.06),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+.auth-card::before,
+.lobby-panel::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image: var(--hero-overlay);
+}
+/* Cyan top hairline — broadcast frame accent */
+.auth-card::after,
+.lobby-panel::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 12%;
+  right: 12%;
+  height: 1px;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent, rgba(34, 211, 238, 0.55), rgba(59, 130, 246, 0.35), transparent);
+}
+
+/* Lobby card shares the stadium backdrop when it doubles as the lobby panel */
+.lobby-card.lobby-wide {
+  position: relative;
+  isolation: isolate;
+  background-color: rgba(9, 15, 27, 0.94);
+  background-image: var(--stadium-hero);
+  background-size: cover;
+  background-position: center 40%;
+  background-repeat: no-repeat;
+  box-shadow:
+    0 24px 64px rgba(0, 0, 0, 0.7),
+    inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+.lobby-card.lobby-wide::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image: linear-gradient(180deg, rgba(4, 8, 18, 0.66) 0%, rgba(5, 10, 22, 0.84) 50%, rgba(3, 6, 14, 0.92) 100%),
+    radial-gradient(110% 80% at 50% 0%, rgba(34, 211, 238, 0.12), transparent 60%);
+}
+
+/* Rail-clean text rendering over the backdrop */
+.auth-card,
+.lobby-panel,
+.lobby-card.lobby-wide {
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Scoreboard glass depth — neon cyan edge + inner bevel, no size change */
+.scoreboard {
+  background: linear-gradient(180deg, rgba(15, 23, 42, 0.9), rgba(7, 11, 20, 0.88));
+  border: 1px solid var(--glass-edge);
+  box-shadow:
+    0 10px 28px rgba(0, 0, 0, 0.55),
+    0 0 12px rgba(34, 211, 238, 0.12),
+    inset 0 1px 0 var(--glass-hi),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.5);
+  backdrop-filter: blur(12px) saturate(1.15);
+  -webkit-backdrop-filter: blur(12px) saturate(1.15);
+}
+.team-score {
+  text-shadow: 0 0 12px rgba(56, 189, 248, 0.35);
+}
+.clock-pill {
+  background: linear-gradient(180deg, rgba(15, 23, 42, 0.96), rgba(2, 6, 16, 0.92));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+.clock-time {
+  text-shadow: 0 0 10px rgba(34, 211, 238, 0.3);
+}
+.clock-phase {
+  text-shadow: 0 0 8px rgba(34, 211, 238, 0.55);
+}
+
+/* Pill / meters / toasts glass lift */
+.player-meter-bar,
+.room-badge,
+.hud-icon-btn,
+.fullscreen-global-btn,
+.fk-style-bar,
+.sp-timer-bar,
+.drill-panel,
+.mc-pill-btn {
+  box-shadow:
+    0 6px 18px rgba(0, 0, 0, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+.hud-toast {
+  box-shadow:
+    0 6px 20px rgba(0, 0, 0, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+/* Primary CTA tactile glow */
+.btn-primary-cta {
+  box-shadow:
+    0 10px 26px rgba(2, 132, 199, 0.4),
+    0 0 14px rgba(56, 189, 248, 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  transition: filter 0.15s ease, transform 0.1s ease, box-shadow 0.15s ease;
+}
+.btn-primary-cta:active {
+  transform: scale(0.985);
+  filter: brightness(1.1);
+  box-shadow:
+    0 4px 14px rgba(2, 132, 199, 0.35),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+/* Mobile thumb buttons: deeper rim light, tactile press glow (paint only) */
+.mc-btn {
+  box-shadow:
+    0 8px 22px rgba(0, 0, 0, 0.55),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    inset 0 -6px 14px rgba(0, 0, 0, 0.35);
+  -webkit-backdrop-filter: blur(6px);
+}
+.mc-btn-shoot {
+  box-shadow:
+    0 10px 26px rgba(185, 28, 28, 0.55),
+    0 0 18px rgba(248, 113, 113, 0.25),
+    inset 0 2px 0 rgba(255, 255, 255, 0.3),
+    inset 0 -8px 16px rgba(0, 0, 0, 0.35);
+}
+.mc-btn-pass {
+  box-shadow:
+    0 10px 24px rgba(3, 105, 161, 0.55),
+    0 0 18px rgba(56, 189, 248, 0.25),
+    inset 0 2px 0 rgba(255, 255, 255, 0.3),
+    inset 0 -8px 14px rgba(0, 0, 0, 0.32);
+}
+.mc-btn-through {
+  box-shadow:
+    0 10px 24px rgba(180, 83, 9, 0.5),
+    0 0 16px rgba(250, 204, 21, 0.22),
+    inset 0 2px 0 rgba(255, 255, 255, 0.3),
+    inset 0 -8px 14px rgba(0, 0, 0, 0.32);
+}
+.mc-btn-sprint {
+  box-shadow:
+    0 8px 20px rgba(0, 0, 0, 0.5),
+    0 0 12px rgba(52, 211, 153, 0.18),
+    inset 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+.mc-btn.active {
+  box-shadow:
+    0 4px 12px rgba(0, 0, 0, 0.5),
+    0 0 22px rgba(56, 189, 248, 0.45),
+    inset 0 2px 6px rgba(0, 0, 0, 0.4);
+}
+.mc-stick {
+  box-shadow:
+    0 0 18px rgba(34, 211, 238, 0.2),
+    inset 0 0 22px rgba(34, 211, 238, 0.08);
+}
+.mc-knob {
+  box-shadow:
+    0 0 16px rgba(56, 189, 248, 0.6),
+    inset 0 1px 0 rgba(255, 255, 255, 0.5);
+}
+
+/* Goal banner broadcast glow */
+.goal-banner-inner {
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  box-shadow:
+    0 18px 60px rgba(0, 0, 0, 0.7),
+    0 0 28px rgba(34, 211, 238, 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+/* Reduced-motion / low-end: keep the glass, drop expensive blur */
+@media (prefers-reduced-motion: reduce) {
+  .scoreboard,
+  .goal-banner-inner {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
 }

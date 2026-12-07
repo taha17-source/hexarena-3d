@@ -25,8 +25,8 @@ export const PHYSICS = {
   PLAYER_MASS: 1.0,
   PLAYER_BASE_SPEED: 8.2,
   PLAYER_SPRINT_MULT: 1.28,   // ~10.5 m/s sprint
-  DRIBBLE_SPEED_MULT: 0.94,
-  PLAYER_ACCEL: 64.0,
+  DRIBBLE_SPEED_MULT: 0.97,
+  PLAYER_ACCEL: 72.0,
   PLAYER_DAMPING: 0.83,       // per 60Hz-equivalent step
   PLAYER_MAX_SPEED: 10.6,
 
@@ -38,7 +38,7 @@ export const PHYSICS = {
   BALL_POST_RESTITUTION: 0.86,
   BALL_PLAYER_RESTITUTION: 0.48,
   BALL_MAX_SPEED: 33.0,
-  BALL_GRAVITY: 22.0,
+  BALL_GRAVITY: 13.8,
 
   // PES Close-Control Dribbling, Passing & Tackling
   CONTROL_REACH: 0.38,        // trap reach beyond p.r + b.r
@@ -51,10 +51,10 @@ export const PHYSICS = {
   THROUGH_LEAD_SEC: 0.68,
   SHOT_MIN_SPEED: 20.0,
   SHOT_MAX_SPEED: 33.0,
-  KICK_CHARGE_TIME: 0.46,
-  LOFT_VY: 8.6,
-  CHIP_SHOT_VY: 8.8,
-  FREEKICK_MIN_VY: 5.2,       // set-piece shots always lift into the 2.5m+ band
+  KICK_CHARGE_TIME: 0.55,
+  LOFT_VY: 9.4,
+  CHIP_SHOT_VY: 10.2,
+  FREEKICK_MIN_VY: 6.2,       // set-piece shots cleanly lift over wall/grass
   FINESSE_MIN_SPEED: 18.0,
   FINESSE_MAX_SPEED: 25.5,
   FINESSE_SPIN: 12.5,
@@ -68,13 +68,13 @@ export const PHYSICS = {
   STEAL_STUN_SEC: 0.46,
 
   STAMINA_MAX: 100,
-  STAMINA_DRAIN_PER_SEC: 30,
-  STAMINA_REGEN_PER_SEC: 22,
+  STAMINA_DRAIN_PER_SEC: 24,
+  STAMINA_REGEN_PER_SEC: 24,
 };
 
 export const MATCH = {
   DURATION_SEC: 180,          // 3:00
-  GOAL_CELEBRATION_SEC: 2.3,
+  GOAL_CELEBRATION_SEC: 1.8,
   COUNTDOWN_SEC: 1.8,
   TEAM_BLUE: 'blue',
   TEAM_RED: 'red',
