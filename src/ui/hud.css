@@ -165,7 +165,7 @@ body.touch-active #controlsHint {
 .scoreboard {
   display: flex;
   align-items: stretch;
-  border-radius: 12px;
+  border-radius: 10px;
   overflow: hidden;
   background: var(--glass);
   border: 1px solid rgba(255, 255, 255, 0.16);
@@ -176,28 +176,28 @@ body.touch-active #controlsHint {
 .team-pill {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 6px 14px;
+  gap: 8px;
+  padding: 4px 10px;
   font-weight: 800;
 }
 .team-pill.team-blue { border-bottom: 3px solid var(--blue-bright); }
 .team-pill.team-red { border-bottom: 3px solid var(--red-bright); }
-.team-tag { font-size: 11px; letter-spacing: 0.08em; opacity: 0.88; }
-.team-score { font-size: 20px; }
+.team-tag { font-size: 10px; letter-spacing: 0.08em; opacity: 0.88; }
+.team-score { font-size: 17px; }
 
 .clock-pill {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 4px 14px;
+  padding: 3px 10px;
   background: rgba(15, 23, 42, 0.85);
   border-left: 1px solid rgba(255, 255, 255, 0.08);
   border-right: 1px solid rgba(255, 255, 255, 0.08);
 }
 .clock-pill.golden { background: rgba(161, 98, 7, 0.45); }
-.clock-time { font-size: 16px; font-weight: 800; }
-.clock-phase { font-size: 9px; letter-spacing: 0.08em; color: var(--blue-bright); font-weight: 700; }
+.clock-time { font-size: 14px; font-weight: 800; }
+.clock-phase { font-size: 8px; letter-spacing: 0.08em; color: var(--blue-bright); font-weight: 700; }
 
 .hud-actions {
   display: flex;
