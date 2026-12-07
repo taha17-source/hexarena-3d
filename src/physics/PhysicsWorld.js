@@ -1015,10 +1015,26 @@ export class PhysicsWorld {
       const goalDirZ = gz / gLen;
 
       if (p.isHuman) {
-        // İnsan: şut tamamen çubuk yönüne (köşe çubukla seçilir, asist yok)
+        // İnsan: çubuk yönü esas; kaleye nişan varsa köşeye ölçülü yardım (abartısız).
+        // Çubuk kale merkezinden ~57° dışına bakıyorsa niyet kale değildir: dokunma.
         const al = Math.hypot(p.aimX, p.aimZ) || 1;
-        kx = p.aimX / al;
-        kz = p.aimZ / al;
+        const ax = p.aimX / al;
+        const az = p.aimZ / al;
+        const cgx = oppGoalX - p.x;
+        const cgz = -p.z;
+        const cgl = Math.hypot(cgx, cgz) || 1;
+        const dot = ax * (cgx / cgl) + az * (cgz / cgl);
+        if (dot > 0.55) {
+          const w = 0.45 * Math.min(1, (dot - 0.55) / 0.45);
+          kx = ax * (1 - w) + goalDirX * w;
+          kz = az * (1 - w) + goalDirZ * w;
+          const len = Math.hypot(kx, kz) || 1;
+          kx /= len;
+          kz /= len;
+        } else {
+          kx = ax;
+          kz = az;
+        }
       } else {
         kx = p.aimX * 0.72 + goalDirX * 0.28;
         kz = p.aimZ * 0.72 + goalDirZ * 0.28;
@@ -1702,8 +1718,9 @@ export class PhysicsWorld {
         if (zRef === 0) {
           zRef = (this.lastTouchIndex >= 0 ? this.players[this.lastTouchIndex].z : 1);
         }
-        const spotX = gx * (PITCH.HALF_W - 2.2);
-        const spotZ = (zRef > 0 ? 1 : -1) * (PITCH.HALF_H - 2.2);
+        // Korner sabit noktadan: köşe yayının tam üstü
+        const spotX = gx * (PITCH.HALF_W - 1.5);
+        const spotZ = (zRef > 0 ? 1 : -1) * (PITCH.HALF_H - 1.5);
         this._restartWithBall(attacking, spotX, spotZ, -1);
         this._emit('onSetPiece', spotX, 0, spotZ, 1, 0, attacking, -1, -1, false, false, false, 'corner');
       }
