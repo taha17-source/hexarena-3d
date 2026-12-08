@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import mimetypes
 import os
@@ -187,6 +188,19 @@ class Room:
 
 ROOMS: Dict[str, Room] = {}
 LOBBY_SOCKETS: Dict[str, WebSocket] = {}
+MAX_ROOMS = 100
+_AUTH_RATE: Dict[str, List[float]] = {}
+
+
+def _check_auth_rate(ip: str, limit: int = 20, window: float = 60.0) -> bool:
+    now = time.time()
+    hits = [t for t in _AUTH_RATE.get(ip, []) if now - t < window]
+    if len(hits) >= limit:
+        _AUTH_RATE[ip] = hits
+        return False
+    hits.append(now)
+    _AUTH_RATE[ip] = hits
+    return True
 
 
 def list_public_rooms() -> List[Dict[str, Any]]:
@@ -269,7 +283,10 @@ async def serve_favicon() -> FileResponse:
 
 
 @app.post("/api/auth/register")
-async def api_register(payload: AuthPayload) -> JSONResponse:
+def api_register(payload: AuthPayload, request: Request) -> JSONResponse:
+    ip = request.client.host if request.client else "unknown"
+    if not _check_auth_rate(ip):
+        return JSONResponse({"ok": False, "error": "Çok fazla deneme. Bir dakika sonra tekrar dene."}, status_code=429)
     res = db_stats.register_user(payload.username, payload.password)
     if not res.get("ok"):
         return JSONResponse(res, status_code=400)
@@ -277,7 +294,10 @@ async def api_register(payload: AuthPayload) -> JSONResponse:
 
 
 @app.post("/api/auth/login")
-async def api_login(payload: AuthPayload) -> JSONResponse:
+def api_login(payload: AuthPayload, request: Request) -> JSONResponse:
+    ip = request.client.host if request.client else "unknown"
+    if not _check_auth_rate(ip):
+        return JSONResponse({"ok": False, "error": "Çok fazla deneme. Bir dakika sonra tekrar dene."}, status_code=429)
     res = db_stats.login_user(payload.username, payload.password)
     if not res.get("ok"):
         return JSONResponse(res, status_code=401)
@@ -285,7 +305,7 @@ async def api_login(payload: AuthPayload) -> JSONResponse:
 
 
 @app.get("/api/auth/me")
-async def api_me(authorization: Optional[str] = Header(default=None)) -> JSONResponse:
+def api_me(authorization: Optional[str] = Header(default=None)) -> JSONResponse:
     token = _extract_token(authorization)
     user = db_stats.get_user_by_token(token)
     if not user:
@@ -294,14 +314,14 @@ async def api_me(authorization: Optional[str] = Header(default=None)) -> JSONRes
 
 
 @app.post("/api/auth/logout")
-async def api_logout(authorization: Optional[str] = Header(default=None)) -> JSONResponse:
+def api_logout(authorization: Optional[str] = Header(default=None)) -> JSONResponse:
     token = _extract_token(authorization)
     db_stats.logout_user(token)
     return JSONResponse({"ok": True})
 
 
 @app.post("/api/stats/match")
-async def api_record_match(
+def api_record_match(
     payload: MatchStatPayload,
     authorization: Optional[str] = Header(default=None),
 ) -> JSONResponse:
@@ -325,7 +345,7 @@ async def api_record_match(
 
 
 @app.get("/api/leaderboard")
-async def api_leaderboard(limit: int = Query(default=15, ge=1, le=50)) -> JSONResponse:
+def api_leaderboard(limit: int = Query(default=15, ge=1, le=50)) -> JSONResponse:
     return JSONResponse({"ok": True, "players": db_stats.get_leaderboard(limit)})
 
 
@@ -392,6 +412,9 @@ async def ws_endpoint(ws: WebSocket) -> None:
                 continue
 
             if mtype == "create_room":
+                if len(ROOMS) >= MAX_ROOMS:
+                    await ws.send_text(json.dumps({"type": "error", "message": "Sunucuda maksimum oda sayısına ulaşıldı."}))
+                    continue
                 if current_room:
                     await _leave_current_room(pid, current_room)
                     current_room = None

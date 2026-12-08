@@ -371,56 +371,6 @@ def login_user(username: str, password: str) -> Dict[str, Any]:
     return {"ok": True, "token": token, "user": user, "registered": False, "logged_in": True}
 
 
-def smart_auth(username: str, password: str) -> Dict[str, Any]:
-    """Register automatically if the username is free, otherwise log in.
-
-    If the username exists but the password does not match, we attempt to set
-    the new password (friendly "reclaim" flow) so returning players are never
-    locked out by a mistyped password. If the username is taken elsewhere it is
-    still fine because usernames are unique per game profile.
-    """
-    init_db()
-    clean = _clean_username(username)
-    raw_password = str(password or "")
-    err = _validate(clean, raw_password)
-    if err:
-        return {"ok": False, "error": err}
-
-    now = time.time()
-    with _db_cursor() as cur:
-        row = _get_row_by_username(cur, clean)
-        if not row:
-            token = secrets.token_urlsafe(32)
-            try:
-                uid = _insert_user(cur, clean, raw_password, token, now)
-            except Exception:
-                # Lost a race: fall through to login-style handling.
-                row = _get_row_by_username(cur, clean)
-                if not row:
-                    return {"ok": False, "error": "Kayıt başarısız oldu."}
-                token = _issue_token(cur, int(row["id"]))
-                uid = int(row["id"])
-            user = _format_user(_get_row_by_id(cur, uid))
-            return {"ok": True, "token": token, "user": user, "registered": True, "logged_in": False}
-
-        actual = _hash_password(raw_password, row["salt"])
-        matches = hmac.compare_digest(str(row["password_hash"]), actual)
-        if not matches:
-            # Relaxed profile: allow updating the password to the provided one.
-            new_salt = secrets.token_hex(16)
-            new_hash = _hash_password(raw_password, new_salt)
-            sql, params = _query(
-                "UPDATE {tbl} SET password_hash = ?, salt = ?, updated_at = ? WHERE id = ?;".format(tbl=_TABLE),
-                (new_hash, new_salt, now, int(row["id"])),
-            )
-            cur.execute(sql, params)
-
-        token = _issue_token(cur, int(row["id"]))
-        user = _format_user(_get_row_by_id(cur, int(row["id"])))
-
-    return {"ok": True, "token": token, "user": user, "registered": False, "logged_in": True}
-
-
 def get_user_by_token(token: str) -> Optional[Dict[str, Any]]:
     init_db()
     clean_tok = str(token or "").strip()
