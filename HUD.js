@@ -192,6 +192,22 @@ export class HUD {
       rlRoomName: $('rlRoomName'),
       rlRoomCode: $('rlRoomCode'),
       btnCopyRoomCode: $('btnCopyRoomCode'),
+      btnShareInvite: $('btnShareInvite'),
+      walletCoins: $('walletCoins'),
+      walletGems: $('walletGems'),
+      walletLevel: $('walletLevel'),
+      btnDailyReward: $('btnDailyReward'),
+      btnOpenShop: $('btnOpenShop'),
+      shopOverlay: $('shopOverlay'),
+      btnCloseShop: $('btnCloseShop'),
+      shopTabs: $('shopTabs'),
+      shopGrid: $('shopGrid'),
+      btnSponsorChest: $('btnSponsorChest'),
+      gemPacksSection: $('gemPacksSection'),
+      gemPacksRow: $('gemPacksRow'),
+      emoteBar: $('emoteBar'),
+      miniRadar: $('miniRadar'),
+      btnShareScoreCard: $('btnShareScoreCard'),
       btnSwitchTeam: $('btnSwitchTeam'),
       btnLeaveRoomLobby: $('btnLeaveRoomLobby'),
       rlBlueSlots: $('rlBlueSlots'),
@@ -443,6 +459,79 @@ export class HUD {
       Sfx.click();
       const code = btn.dataset.joinCode;
       if (code) this.handlers.onJoinRoom?.(code, this.getSettings());
+    });
+
+    e.btnShareInvite?.addEventListener('click', async () => {
+      const code = (e.rlRoomCode?.textContent || '').trim();
+      if (!code || code === '-----') return;
+      const url = `${location.origin}${location.pathname}?room=${encodeURIComponent(code)}`;
+      const text = `⚽ HexArena 3D'de 3v3 maça gel! Oda kodu: ${code}`;
+      try {
+        if (navigator.share) {
+          await navigator.share({ title: 'HexArena 3D Davet', text, url });
+          return;
+        }
+      } catch { /* fallback */ }
+      try {
+        await navigator.clipboard.writeText(`${text} ${url}`);
+        this.showToast('🔗 Davet linki kopyalandı! WhatsApp veya Instagram\'a yapıştır.', 'success', 2400);
+      } catch {
+        this.showToast(`Davet linki: ${url}`, 'info', 3000);
+      }
+    });
+
+    e.btnDailyReward?.addEventListener('click', () => {
+      unlockAudio(); Sfx.click();
+      this.handlers.onClaimDaily?.();
+    });
+
+    e.btnOpenShop?.addEventListener('click', () => {
+      unlockAudio(); Sfx.click();
+      this.handlers.onOpenShop?.();
+    });
+
+    e.btnShareScoreCard?.addEventListener('click', () => {
+      Sfx.click();
+      this._shareLastMatchCard();
+    });
+
+    e.btnCloseShop?.addEventListener('click', () => {
+      Sfx.click();
+      this.showShop(false);
+    });
+
+    e.btnSponsorChest?.addEventListener('click', () => {
+      unlockAudio(); Sfx.click();
+      this.handlers.onClaimSponsor?.();
+    });
+
+    e.shopTabs?.addEventListener('click', (ev) => {
+      const btn = ev.target.closest?.('[data-shop-cat]');
+      if (!btn) return;
+      Sfx.click();
+      this._shopCat = btn.dataset.shopCat || 'all';
+      e.shopTabs.querySelectorAll('.seg-btn').forEach((b) => b.classList.toggle('active', b === btn));
+      this._renderShopItems();
+    });
+
+    e.shopGrid?.addEventListener('click', (ev) => {
+      const btn = ev.target.closest?.('[data-shop-action]');
+      if (!btn) return;
+      unlockAudio(); Sfx.click();
+      const act = btn.dataset.shopAction;
+      const id = btn.dataset.itemId;
+      if (act === 'buy') this.handlers.onBuyItem?.(id);
+      else if (act === 'equip') this.handlers.onEquipItem?.(id);
+    });
+
+    e.emoteBar?.addEventListener('click', (ev) => {
+      const btn = ev.target.closest?.('[data-emote]');
+      if (!btn) return;
+      const now = performance.now();
+      if (this._lastEmoteAt && now - this._lastEmoteAt < 2200) return;
+      this._lastEmoteAt = now;
+      Sfx.chime();
+      this.handlers.onSendEmote?.(btn.dataset.emote);
     });
 
     e.btnCopyRoomCode?.addEventListener('click', () => {
@@ -825,10 +914,18 @@ export class HUD {
     this._el.swapModal?.classList.add('hidden');
   }
 
-  showFkAim(on) {
+  showFkAim(on, mode = 'free-kick') {
     this._el.fkPowerWrap?.classList.toggle('hidden', !on);
     this._el.btnFkShoot?.classList.toggle('hidden', !on);
-    this._el.fkStyleBar?.classList.toggle('hidden', !on);
+    // Taç atışında falso barı gizli; frikik/penaltı/kornerde açık
+    const showStyles = Boolean(on && mode !== 'throw-in');
+    this._el.fkStyleBar?.classList.toggle('hidden', !showStyles);
+    if (on && this._el.btnFkShoot) {
+      if (mode === 'throw-in') this._el.btnFkShoot.textContent = '👐 TAÇ AT';
+      else if (mode === 'corner') this._el.btnFkShoot.textContent = '🚩 ORTA AÇ';
+      else if (mode === 'penalty') this._el.btnFkShoot.textContent = '🎯 PENALTI';
+      else this._el.btnFkShoot.textContent = '⚡ ŞUT VUR';
+    }
     if (on) this.setFkStyle('normal');
   }
 
@@ -896,20 +993,89 @@ export class HUD {
 
   setProfile(user) {
     const e = this._el;
+    this._currentUser = user || null;
     if (!user) {
       if (e.profName) e.profName.textContent = this.prefs.playerName || 'Misafir';
       if (e.profRank) e.profRank.textContent = 'Misafir';
       if (e.profElo) e.profElo.textContent = '— ELO';
-      if (e.profStatsLine) e.profStatsLine.textContent = 'Kayıt olmadan oynuyorsun (istatistik kaydedilmez)';
+      if (e.profStatsLine) e.profStatsLine.textContent = 'Kayıt olursan HexCoin, kozmetik, ELO ve kariyerin kaydedilir.';
+      if (e.walletCoins) e.walletCoins.textContent = '🪙 0';
+      if (e.walletGems) e.walletGems.textContent = '💎 0';
+      if (e.walletLevel) e.walletLevel.textContent = 'Lv.1';
+      e.btnDailyReward?.classList.remove('ready');
       return;
     }
     this.prefs.playerName = user.username;
     savePrefs(this.prefs);
-    if (e.profName) e.profName.textContent = user.username;
+    const proBadge = user.has_hexpass ? ' 👑' : '';
+    if (e.profName) e.profName.textContent = `${user.username}${proBadge}`;
     if (e.profRank) e.profRank.textContent = user.rank || 'Bronz';
     if (e.profElo) e.profElo.textContent = `${user.elo ?? 1000} ELO`;
     if (e.profStatsLine) {
-      e.profStatsLine.textContent = `${user.matches ?? 0} Maç · ${user.wins ?? 0} Galibiyet · ${user.goals ?? 0} Gol · ${user.assists ?? 0} Asist`;
+      e.profStatsLine.textContent = `${user.matches ?? 0} Maç · ${user.wins ?? 0}G ${user.draws ?? 0}B ${user.losses ?? 0}M · ${user.goals ?? 0} Gol · ${user.saves ?? 0} Kurtarış`;
+    }
+    if (e.walletCoins) e.walletCoins.textContent = `🪙 ${user.coins ?? 0}`;
+    if (e.walletGems) e.walletGems.textContent = `💎 ${user.gems ?? 0}`;
+    if (e.walletLevel) e.walletLevel.textContent = `Lv.${user.level ?? 1}`;
+    if (e.btnDailyReward) {
+      e.btnDailyReward.classList.toggle('ready', Boolean(user.daily_ready));
+      e.btnDailyReward.textContent = user.daily_ready ? '🎁 Günlük AL!' : `🔥 ${user.streak || 1} Gün`;
+    }
+    if (this._shopData) this._renderShopItems();
+  }
+
+  showShop(visible, shopData = null, allowExternalCheckout = true) {
+    if (shopData) this._shopData = shopData;
+    this._allowCheckout = allowExternalCheckout;
+    this._shopCat = this._shopCat || 'all';
+    this._el.shopOverlay?.classList.toggle('hidden', !visible);
+    if (visible) this._renderShopItems();
+  }
+
+  _renderShopItems() {
+    const e = this._el;
+    if (!e.shopGrid || !this._shopData) return;
+    const u = this._currentUser;
+    const owned = new Set(u?.owned_items || ['ball_classic', 'trail_cyan', 'goal_classic']);
+    const items = (this._shopData.items || []).filter((it) => this._shopCat === 'all' || it.slot === this._shopCat);
+    e.shopGrid.innerHTML = items.map((it) => {
+      const isOwned = owned.has(it.id) || (it.slot === 'pass' && u?.has_hexpass);
+      const isEq = (it.slot === 'ball' && u?.equipped_ball === it.id)
+        || (it.slot === 'trail' && u?.equipped_trail === it.id)
+        || (it.slot === 'goal' && u?.equipped_goal === it.id)
+        || (it.slot === 'pass' && u?.has_hexpass);
+      const curIcon = it.currency === 'gems' ? '💎' : '🪙';
+      let btnHtml;
+      if (isEq) {
+        btnHtml = `<button type="button" class="btn-secondary btn-xs" disabled>✅ Kuşanıldı</button>`;
+      } else if (isOwned) {
+        btnHtml = `<button type="button" class="btn-accent btn-xs" data-shop-action="equip" data-item-id="${this._esc(it.id)}">Kuşan</button>`;
+      } else {
+        btnHtml = `<button type="button" class="btn-primary-cta btn-xs" style="padding:6px 10px;font-size:12px" data-shop-action="buy" data-item-id="${this._esc(it.id)}">${curIcon} ${it.price} Satın Al</button>`;
+      }
+      return `
+        <div class="shop-item${isEq ? ' equipped' : ''}">
+          <div class="shop-item-top">
+            <span style="font-size:20px">${this._esc(it.icon || '✨')}</span>
+            <span class="shop-swatch" style="background:${this._esc(it.color || '#22d3ee')}"></span>
+          </div>
+          <div class="shop-item-name">${this._esc(it.name)}</div>
+          <div class="shop-item-desc">${this._esc(it.desc)}</div>
+          ${btnHtml}
+        </div>
+      `;
+    }).join('');
+
+    if (e.gemPacksSection && e.gemPacksRow) {
+      e.gemPacksSection.classList.toggle('hidden', !this._allowCheckout);
+      if (this._allowCheckout) {
+        e.gemPacksRow.innerHTML = (this._shopData.gem_packs || []).map((pk) => {
+          const href = pk.checkout_url
+            ? `onclick="window.open('${this._esc(pk.checkout_url)}','_blank')"`
+            : `onclick="alert('Ödeme linki henüz yapılandırılmadı. Render ortam değişkenlerine CHECKOUT_PACK_STARTER_URL / PRO / LEGEND ekleyerek Stripe, Shopier veya Iyzico bağlayabilirsin.')"`;
+          return `<button type="button" class="gem-pack-btn" ${href}>💎 ${pk.gems} Gem<small>${this._esc(pk.price_label)}</small></button>`;
+        }).join('');
+      }
     }
   }
 
@@ -1033,6 +1199,8 @@ export class HUD {
 
   showHud(visible) {
     this._el.hud?.classList.toggle('hidden', !visible);
+    this._el.emoteBar?.classList.toggle('hidden', !visible);
+    this._el.miniRadar?.classList.toggle('hidden', !visible);
     // Global tam ekran düğmesi yalnızca maç öncesi ekranlarda görünür.
     this._syncGlobalFullscreenButton();
   }
@@ -1237,7 +1405,106 @@ export class HUD {
     return this._settingsOpen;
   }
 
+  updateMiniRadar(dt, players, ball, humanIdx) {
+    const cv = this._el.miniRadar;
+    if (!cv || cv.classList.contains('hidden')) return;
+    this._radarAcc = (this._radarAcc || 0) + dt;
+    if (this._radarAcc < 0.04) return;
+    this._radarAcc = 0;
+    const ctx = this._radarCtx || (this._radarCtx = cv.getContext('2d'));
+    const w = cv.width, h = cv.height;
+    if (!this._radarBg) {
+      const bg = document.createElement('canvas');
+      bg.width = w; bg.height = h;
+      const b = bg.getContext('2d');
+      b.fillStyle = 'rgba(10, 22, 18, 0.88)';
+      b.fillRect(0, 0, w, h);
+      b.strokeStyle = 'rgba(255,255,255,0.28)';
+      b.lineWidth = 1.2;
+      b.strokeRect(4, 4, w - 8, h - 8);
+      b.beginPath(); b.moveTo(w * 0.5, 4); b.lineTo(w * 0.5, h - 4); b.stroke();
+      b.beginPath(); b.arc(w * 0.5, h * 0.5, 11, 0, Math.PI * 2); b.stroke();
+      this._radarBg = bg;
+    }
+    ctx.clearRect(0, 0, w, h);
+    ctx.drawImage(this._radarBg, 0, 0);
+    for (let i = 0; i < players.length; i++) {
+      const p = players[i];
+      if (!p.active) continue;
+      const rx = (p.x / 60 + 0.5) * (w - 10) + 5;
+      const ry = (p.z / 38 + 0.5) * (h - 10) + 5;
+      ctx.beginPath();
+      ctx.arc(rx, ry, i === humanIdx ? 4.2 : 3.2, 0, Math.PI * 2);
+      ctx.fillStyle = p.team === 'blue' ? '#38bdf8' : '#f87171';
+      ctx.fill();
+      if (i === humanIdx) {
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.3;
+        ctx.stroke();
+      }
+    }
+    if (ball) {
+      const bx = (ball.x / 60 + 0.5) * (w - 10) + 5;
+      const by = (ball.z / 38 + 0.5) * (h - 10) + 5;
+      ctx.beginPath();
+      ctx.arc(bx, by, 2.7, 0, Math.PI * 2);
+      ctx.fillStyle = '#fde047';
+      ctx.fill();
+    }
+  }
+
+  _shareLastMatchCard() {
+    const m = this._lastPostMatch;
+    if (!m) return;
+    const c = document.createElement('canvas');
+    c.width = 1080; c.height = 1920;
+    const ctx = c.getContext('2d');
+    const bg = ctx.createLinearGradient(0, 0, 0, 1920);
+    bg.addColorStop(0, '#070d1c'); bg.addColorStop(1, '#112240');
+    ctx.fillStyle = bg; ctx.fillRect(0, 0, 1080, 1920);
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#22d3ee'; ctx.font = 'bold 52px sans-serif';
+    ctx.fillText('HEXARENA 3D • MAÇ SONUCU', 540, 200);
+    ctx.fillStyle = '#ffffff'; ctx.font = '900 185px sans-serif';
+    ctx.fillText(`${m.blueScore}  -  ${m.redScore}`, 540, 440);
+    ctx.fillStyle = '#facc15'; ctx.font = 'bold 42px sans-serif';
+    ctx.fillText(`★ MVP: ${m.mvp?.name || 'Kaptan'}`, 540, 540);
+    const st = m.stats || {};
+    const rows = [
+      ['TOPLA OYNAMA', `${st.bluePoss ?? 50}%`, `${st.redPoss ?? 50}%`],
+      ['ŞUT', `${st.blueShots ?? 0}`, `${st.redShots ?? 0}`],
+      ['PAS', `${st.bluePasses ?? 0}`, `${st.redPasses ?? 0}`],
+      ['KURTARIŞ', `${st.blueSaves ?? 0}`, `${st.redSaves ?? 0}`],
+    ];
+    rows.forEach(([lbl, bv, rv], idx) => {
+      const y = 760 + idx * 170;
+      ctx.fillStyle = '#94a3b8'; ctx.font = 'bold 34px sans-serif'; ctx.textAlign = 'center';
+      ctx.fillText(lbl, 540, y);
+      ctx.fillStyle = '#38bdf8'; ctx.textAlign = 'left'; ctx.fillText(bv, 120, y);
+      ctx.fillStyle = '#f87171'; ctx.textAlign = 'right'; ctx.fillText(rv, 960, y);
+    });
+    ctx.fillStyle = 'rgba(255,255,255,0.55)'; ctx.textAlign = 'center'; ctx.font = '32px sans-serif';
+    ctx.fillText(location.host || 'HexArena 3D', 540, 1810);
+    c.toBlob(async (blob) => {
+      if (!blob) return;
+      const file = new File([blob], 'hexarena-skor.png', { type: 'image/png' });
+      try {
+        if (navigator.canShare && navigator.canShare({ files: [file] })) {
+          await navigator.share({ files: [file], title: 'HexArena 3D Maç Sonucu' });
+          return;
+        }
+      } catch { /* fallback */ }
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'hexarena-skor.png';
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+      this.showToast('📤 Skor kartı PNG indirildi!', 'success', 2200);
+    }, 'image/png');
+  }
+
   showPostMatch({ winner = 'blue', blueScore = 0, redScore = 0, mvp = null, stats = {} } = {}) {
+    this._lastPostMatch = { winner, blueScore, redScore, mvp, stats };
     const e = this._el;
     if (!e.postMatchOverlay) return;
     if (e.pmResultBadge) e.pmResultBadge.textContent = winner === 'draw' ? 'BERABERLİK' : 'MAÇ SONUCU';

@@ -400,6 +400,11 @@ export const Sfx = {
       });
       return;
     }
+    if (type === 'foul') {
+      this._whistleBlast(0, 0.13, 2920);
+      this._whistleBlast(0.20, 0.34, 2840);
+      return;
+    }
     if (type === 'goal') {
       this._whistleBlast(0, 0.65, 2820);
       playFilteredNoise({
@@ -696,3 +701,31 @@ export const Sfx = {
     });
   },
 };
+
+// Mobil haptik titreşim kalıpları + iOS Safari AudioContext otomatik uyandırma koruması
+const _HAPTICS = {
+  pass: 12,
+  shot: [26, 16, 12],
+  throwIn: [10, 22, 16],
+  slideTackle: [16, 18, 24],
+  postHit: [42, 30, 18],
+  goal: [55, 35, 45, 30, 90],
+};
+
+Sfx.vibrate = function vibrate(type = 'pass') {
+  try {
+    if (typeof navigator !== 'undefined' && navigator.vibrate && _HAPTICS[type]) {
+      navigator.vibrate(_HAPTICS[type]);
+    }
+  } catch { /* ignore */ }
+};
+
+if (typeof window !== 'undefined') {
+  const _resumeAudioGuard = () => {
+    try { unlockAudio(); } catch { /* ignore */ }
+  };
+  window.addEventListener('pointerdown', _resumeAudioGuard, { passive: true });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') _resumeAudioGuard();
+  });
+}

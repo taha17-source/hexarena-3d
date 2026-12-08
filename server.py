@@ -79,6 +79,10 @@ class MatchStatPayload(BaseModel):
     shots_faced: int = 0
 
 
+class ShopItemPayload(BaseModel):
+    item_id: str
+
+
 def gen_room_code() -> str:
     return "".join(random.choices(string.ascii_uppercase + string.digits, k=5))
 
@@ -190,6 +194,7 @@ ROOMS: Dict[str, Room] = {}
 LOBBY_SOCKETS: Dict[str, WebSocket] = {}
 MAX_ROOMS = 100
 _AUTH_RATE: Dict[str, List[float]] = {}
+_MATCH_RATE: Dict[str, float] = {}
 
 
 def _check_auth_rate(ip: str, limit: int = 20, window: float = 60.0) -> bool:
@@ -329,6 +334,13 @@ def api_record_match(
     user = db_stats.get_user_by_token(token)
     if not user:
         return JSONResponse({"ok": False, "error": "Misafir oturum."}, status_code=401)
+    now = time.time()
+    uname = user["username"].lower()
+    if now - _MATCH_RATE.get(uname, 0) < 45.0:
+        return JSONResponse({"ok": False, "error": "Çok sık maç kaydı gönderildi."}, status_code=429)
+    if payload.goals < 0 or payload.goals > 20 or payload.assists < 0 or payload.assists > 20 or payload.saves < 0 or payload.saves > 40:
+        return JSONResponse({"ok": False, "error": "Geçersiz maç istatistiği."}, status_code=400)
+    _MATCH_RATE[uname] = now
     updated = db_stats.record_match_result(
         user["username"],
         won=payload.won,
@@ -347,6 +359,70 @@ def api_record_match(
 @app.get("/api/leaderboard")
 def api_leaderboard(limit: int = Query(default=15, ge=1, le=50)) -> JSONResponse:
     return JSONResponse({"ok": True, "players": db_stats.get_leaderboard(limit)})
+
+
+@app.get("/api/shop")
+def api_shop() -> JSONResponse:
+    gem_packs = [
+        {
+            "id": "pack_starter",
+            "name": "Başlangıç 60 HexGem",
+            "gems": 60,
+            "price_label": "₺39,90",
+            "checkout_url": os.environ.get("CHECKOUT_PACK_STARTER_URL", "").strip(),
+        },
+        {
+            "id": "pack_pro",
+            "name": "Şampiyon 200 HexGem",
+            "gems": 200,
+            "price_label": "₺99,90",
+            "checkout_url": os.environ.get("CHECKOUT_PACK_PRO_URL", "").strip(),
+        },
+        {
+            "id": "pack_legend",
+            "name": "Efsane 550 HexGem",
+            "gems": 550,
+            "price_label": "₺229,90",
+            "checkout_url": os.environ.get("CHECKOUT_PACK_LEGEND_URL", "").strip(),
+        },
+    ]
+    return JSONResponse({"ok": True, "items": db_stats.SHOP_CATALOG, "gem_packs": gem_packs})
+
+
+@app.post("/api/shop/buy")
+def api_shop_buy(payload: ShopItemPayload, authorization: Optional[str] = Header(default=None)) -> JSONResponse:
+    user = db_stats.get_user_by_token(_extract_token(authorization))
+    if not user:
+        return JSONResponse({"ok": False, "error": "Mağaza için giriş yapmalısın."}, status_code=401)
+    res = db_stats.buy_shop_item(user["username"], payload.item_id)
+    return JSONResponse(res, status_code=200 if res.get("ok") else 400)
+
+
+@app.post("/api/shop/equip")
+def api_shop_equip(payload: ShopItemPayload, authorization: Optional[str] = Header(default=None)) -> JSONResponse:
+    user = db_stats.get_user_by_token(_extract_token(authorization))
+    if not user:
+        return JSONResponse({"ok": False, "error": "Giriş gerekli."}, status_code=401)
+    res = db_stats.equip_shop_item(user["username"], payload.item_id)
+    return JSONResponse(res, status_code=200 if res.get("ok") else 400)
+
+
+@app.post("/api/rewards/daily")
+def api_claim_daily(authorization: Optional[str] = Header(default=None)) -> JSONResponse:
+    user = db_stats.get_user_by_token(_extract_token(authorization))
+    if not user:
+        return JSONResponse({"ok": False, "error": "Günlük ödül için giriş yapmalısın."}, status_code=401)
+    res = db_stats.claim_daily_reward(user["username"])
+    return JSONResponse(res, status_code=200 if res.get("ok") else 400)
+
+
+@app.post("/api/rewards/sponsor")
+def api_claim_sponsor(authorization: Optional[str] = Header(default=None)) -> JSONResponse:
+    user = db_stats.get_user_by_token(_extract_token(authorization))
+    if not user:
+        return JSONResponse({"ok": False, "error": "Sponsor sandığı için giriş yapmalısın."}, status_code=401)
+    res = db_stats.claim_sponsor_chest(user["username"])
+    return JSONResponse(res, status_code=200 if res.get("ok") else 400)
 
 
 @app.get("/api/rooms")
@@ -589,6 +665,14 @@ async def ws_endpoint(ws: WebSocket) -> None:
                 current_room.score_blue = max(0, min(99, blue))
                 current_room.score_red = max(0, min(99, red))
                 await broadcast_room_list()
+                continue
+
+            if mtype == "emote":
+                sender = current_room.players.get(pid)
+                allowed_emotes = {"🔥", "🧤", "⚡", "👏", "😂", "GG"}
+                emo = str(data.get("emote") or "")
+                if sender and emo in allowed_emotes:
+                    await broadcast_room(current_room, {"type": "emote", "from": pid, "name": sender.name, "emote": emo})
                 continue
 
             if mtype == "input":

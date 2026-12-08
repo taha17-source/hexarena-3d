@@ -171,9 +171,14 @@
           </div>
         </div>
         <div class="profile-actions">
-          <button id="btnHowTo" type="button" class="btn-secondary btn-sm">❓ Nasıl Oynanır</button>
-          <button id="btnShowLeaderboard" type="button" class="btn-secondary btn-sm">🏆 Sıralama</button>
-          <button id="btnAuthLogout" type="button" class="btn-secondary btn-sm">🚪 Çıkış</button>
+          <span id="walletCoins" class="wallet-pill wallet-coin mono" title="HexCoin">🪙 250</span>
+          <span id="walletGems" class="wallet-pill wallet-gem mono" title="HexGem">💎 15</span>
+          <span id="walletLevel" class="wallet-pill wallet-lvl mono" title="Seviye">Lv.1</span>
+          <button id="btnDailyReward" type="button" class="btn-secondary btn-sm daily-btn">🎁 Günlük</button>
+          <button id="btnOpenShop" type="button" class="btn-accent btn-sm">🛒 Mağaza</button>
+          <button id="btnHowTo" type="button" class="btn-secondary btn-sm">❓</button>
+          <button id="btnShowLeaderboard" type="button" class="btn-secondary btn-sm">🏆</button>
+          <button id="btnAuthLogout" type="button" class="btn-secondary btn-sm">🚪</button>
         </div>
       </div>
 
@@ -259,7 +264,7 @@
         <div class="room-lobby-top">
           <div>
             <div class="room-lobby-title" id="rlRoomName">Oda Adı</div>
-            <div class="room-lobby-sub">Oda Kodu: <strong id="rlRoomCode" class="mono">-----</strong> <button id="btnCopyRoomCode" type="button" class="btn-secondary btn-xs">📋 Kopyala</button></div>
+            <div class="room-lobby-sub">Oda Kodu: <strong id="rlRoomCode" class="mono">-----</strong> <button id="btnCopyRoomCode" type="button" class="btn-secondary btn-xs">📋 Kopyala</button> <button id="btnShareInvite" type="button" class="btn-accent btn-xs">🔗 Davet Linki</button></div>
           </div>
           <div class="room-lobby-actions">
             <button id="btnSwitchTeam" type="button" class="btn-secondary">🔄 Takım Değiş</button>
@@ -331,6 +336,7 @@
           <span class="cta-icon">🔁</span>
           <span><strong>TEKRAR OYNA</strong></span>
         </button>
+        <button id="btnShareScoreCard" class="btn-accent" type="button">📤 SKORU PAYLAŞ</button>
         <button id="btnBackToLobby" class="btn-secondary" type="button">🏠 LOBİYE DÖN</button>
       </div>
     </div>
@@ -389,6 +395,48 @@
         <button id="btnResumeMatch" class="btn-accent" type="button">▶ DEVAM ET</button>
       </div>
     </div>
+  </div>
+
+  <!-- Kozmetik Mağaza & HexPass Modal -->
+  <div id="shopOverlay" class="overlay-backdrop hidden">
+    <div class="drawer-card shop-card">
+      <div class="drawer-header">
+        <div class="shop-head-left">
+          <img src="/assets/hexpass-trophy.jpg" alt="HexPass" class="shop-trophy-img" />
+          <div>
+            <h2>🛒 HEXARENA MAĞAZA &amp; HEXPASS</h2>
+            <div class="shop-sub">100% Kozmetik · Adil ELO · Pay-to-Win Yok</div>
+          </div>
+        </div>
+        <button id="btnCloseShop" class="hud-icon-btn" type="button" aria-label="Kapat">✕</button>
+      </div>
+      <div class="shop-top-bar">
+        <div class="shop-tabs" id="shopTabs">
+          <button type="button" class="seg-btn active" data-shop-cat="all">Tümü</button>
+          <button type="button" class="seg-btn" data-shop-cat="ball">⚽ Top</button>
+          <button type="button" class="seg-btn" data-shop-cat="trail">⚡ İz</button>
+          <button type="button" class="seg-btn" data-shop-cat="goal">💥 Gol</button>
+          <button type="button" class="seg-btn" data-shop-cat="pass">👑 HexPass</button>
+        </div>
+        <button id="btnSponsorChest" type="button" class="btn-accent btn-xs">🎬 Sponsor Sandığı (+80🪙 +3💎)</button>
+      </div>
+      <div id="shopGrid" class="shop-grid"></div>
+      <div id="gemPacksSection" class="gem-packs-section">
+        <div class="field-label" style="margin-bottom:6px">💎 HEXGEM PAKETLERİ</div>
+        <div id="gemPacksRow" class="gem-packs-row"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Canlı 2D Mini-Radar (Sıfır Kasmalı, 25 FPS) -->
+  <canvas id="miniRadar" class="mini-radar hidden" width="144" height="90" aria-hidden="true"></canvas>
+
+  <!-- Maç İçi Hızlı Emoji Tepki Çubuğu -->
+  <div id="emoteBar" class="emote-bar hidden">
+    <button type="button" class="emote-btn" data-emote="🔥" title="Ateş">🔥</button>
+    <button type="button" class="emote-btn" data-emote="🧤" title="Kurtarış">🧤</button>
+    <button type="button" class="emote-btn" data-emote="⚡" title="Şut">⚡</button>
+    <button type="button" class="emote-btn" data-emote="GG" title="GG">GG</button>
   </div>
 
   <!-- Mobil olmayan cihaz engelleme -->

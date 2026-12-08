@@ -4,7 +4,7 @@
 const TOKEN_KEY = 'hexarena_auth_token_v1';
 
 export class NetClient {
-  constructor({ onRoomList, onRoomState, onMatchStart, onRemoteInput, onSnapshot, onError, onPing, onSwapRequest, onSwapDeclined } = {}) {
+  constructor({ onRoomList, onRoomState, onMatchStart, onRemoteInput, onSnapshot, onError, onPing, onSwapRequest, onSwapDeclined, onEmote } = {}) {
     this.ws = null;
     this.connected = false;
     this.selfId = null;
@@ -20,6 +20,7 @@ export class NetClient {
     this.onPing = onPing || null;
     this.onSwapRequest = onSwapRequest || null;
     this.onSwapDeclined = onSwapDeclined || null;
+    this.onEmote = onEmote || null;
 
     this._pingTimer = null;
     this._connectPromise = null;
@@ -149,6 +150,58 @@ export class NetClient {
     return ok && Array.isArray(data.rooms) ? data.rooms : [];
   }
 
+  detectPlatform() {
+    if (typeof window !== 'undefined' && window.PokiSDK) return 'poki';
+    if (typeof window !== 'undefined' && window.CrazyGames?.SDK) return 'crazygames';
+    return 'direct_web';
+  }
+
+  async apiGetShop() {
+    const { ok, data } = await this._fetchJson('/api/shop');
+    return ok ? data : { ok: false, items: [], gem_packs: [] };
+  }
+
+  async apiBuyItem(itemId) {
+    const { ok, data } = await this._fetchJson('/api/shop/buy', {
+      method: 'POST',
+      body: JSON.stringify({ item_id: itemId }),
+    });
+    return { ...data, ok: Boolean(ok && data.ok) };
+  }
+
+  async apiEquipItem(itemId) {
+    const { ok, data } = await this._fetchJson('/api/shop/equip', {
+      method: 'POST',
+      body: JSON.stringify({ item_id: itemId }),
+    });
+    return { ...data, ok: Boolean(ok && data.ok) };
+  }
+
+  async apiClaimDaily() {
+    const { ok, data } = await this._fetchJson('/api/rewards/daily', { method: 'POST' });
+    return { ...data, ok: Boolean(ok && data.ok) };
+  }
+
+  async apiClaimSponsor() {
+    const plat = this.detectPlatform();
+    if (plat === 'poki' && window.PokiSDK?.rewardedBreak) {
+      const okAd = await window.PokiSDK.rewardedBreak().catch(() => false);
+      if (!okAd) return { ok: false, error: 'Reklam tamamlanmadı.' };
+    } else if (plat === 'crazygames' && window.CrazyGames?.SDK?.ad) {
+      const okAd = await new Promise((res) => {
+        window.CrazyGames.SDK.ad.requestAd('rewarded', { adFinished: () => res(true), adError: () => res(false) });
+      });
+      if (!okAd) return { ok: false, error: 'Reklam tamamlanmadı.' };
+    }
+    const { ok, data } = await this._fetchJson('/api/rewards/sponsor', { method: 'POST' });
+    return { ...data, ok: Boolean(ok && data.ok) };
+  }
+
+  sendEmote(emote) {
+    if (!this.connected || !this.room) return;
+    this._send({ type: 'emote', emote });
+  }
+
   connect() {
     this._manualDisconnect = false;
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
@@ -237,6 +290,9 @@ export class NetClient {
         break;
       case 'swap_declined':
         this.onSwapDeclined?.(msg);
+        break;
+      case 'emote':
+        this.onEmote?.(msg);
         break;
       case 'error':
         this.onError?.(msg.message || 'Sunucu hatası');

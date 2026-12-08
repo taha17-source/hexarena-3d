@@ -354,6 +354,30 @@ export class TacticalAI {
     // GK rolünden önce gelir ki kaleci/aut vuruşları GK erken dönüşüyle yutulmasın.
     if (bs.restartPlay) {
       const play = bs.restartPlay;
+      if (play === 'throw-in') {
+        const mateIdx = this._findBestOpenMate(physics, p, atkSign);
+        const tx = mateIdx >= 0 ? physics.players[mateIdx].x : p.x + atkSign * 6.0;
+        const tz = mateIdx >= 0 ? physics.players[mateIdx].z : 0;
+        const dx = tx - p.x;
+        const dz = tz - p.z;
+        const len = Math.hypot(dx, dz) || 1;
+        const spd = Math.max(9.5, Math.min(16.5, len * 0.95));
+        const vy = Math.max(2.2, Math.min(5.8, len * 0.24));
+        physics.executeThrowIn(p, dx / len, dz / len, spd, vy);
+        bs.restartPlay = null;
+        return;
+      }
+      if (play === 'corner') {
+        const tx = oppGoalX - atkSign * 7.2;
+        const tz = (Math.random() - 0.5) * 4.5;
+        const dx = tx - p.x;
+        const dz = tz - p.z;
+        const len = Math.hypot(dx, dz) || 1;
+        const spin = p.z > 0 ? -9.5 : 9.5;
+        physics.executeFreeKick(p, dx / len, dz / len, 18.5, 6.8, spin);
+        bs.restartPlay = null;
+        return;
+      }
       // Şut bir kez başlatılır; biterken yeniden kurulmaz ki menzile ulaşıp ateşlesin.
       if (play === 'shoot' && bs.chargingShot) {
         bs.restartPlay = null;
@@ -736,6 +760,19 @@ export class TacticalAI {
     // Predicted ball position
     const predX = Math.max(-PITCH.HALF_W + 1.5, Math.min(PITCH.HALF_W - 1.5, b.x + b.vx * 0.35));
     const predZ = Math.max(-PITCH.HALF_H + 1.5, Math.min(PITCH.HALF_H - 1.5, b.z + b.vz * 0.35));
+
+    if (physics.setPieceLock === 'throw-in' && b.carrierIndex >= 0 && bs.role !== 'GK') {
+      const taker = physics.players[b.carrierIndex];
+      if (taker && taker.team === p.team && taker.index !== p.index) {
+        const inSignZ = taker.z > 0 ? -1 : 1;
+        const spreadX = (p.slot === 0 ? 5.5 : -3.5) * atkSign;
+        bs.targetX = Math.max(-PITCH.HALF_W + 3, Math.min(PITCH.HALF_W - 3, taker.x + spreadX));
+        bs.targetZ = Math.max(-PITCH.HALF_H + 3, Math.min(PITCH.HALF_H - 3, taker.z + inSignZ * (p.slot === 0 ? 7.5 : 11.0)));
+        bs.sprint = true;
+        bs.pressHeld = false;
+        return;
+      }
+    }
 
     if (bs.role === 'GK') {
       // High-IQ Pro-Clubs Goalkeeper: predictive shot diving, bisector angle-narrowing, safe sweeping

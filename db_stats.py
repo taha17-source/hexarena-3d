@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import os
 import secrets
 import sqlite3
@@ -37,6 +38,25 @@ USERNAME_MIN = 2
 USERNAME_MAX = 20
 PASSWORD_MIN = 3
 PASSWORD_MAX = 64
+
+DEFAULT_OWNED_ITEMS = ["ball_classic", "trail_cyan", "goal_classic"]
+
+SHOP_CATALOG: List[Dict[str, Any]] = [
+    {"id": "ball_classic", "slot": "ball", "name": "Klasik Şampiyonlar", "desc": "Efsanevi siyah-beyaz yıldız topu", "currency": "coins", "price": 0, "color": "#f8fafc", "icon": "⚽"},
+    {"id": "ball_cyber", "slot": "ball", "name": "Cyber Neon Hex", "desc": "Parlayan camgöbeği fütüristik altıgen top", "currency": "coins", "price": 300, "color": "#22d3ee", "icon": "💠"},
+    {"id": "ball_gold", "slot": "ball", "name": "Altın Kupa Topu", "desc": "Metalik altın şampiyonluk özel topu", "currency": "coins", "price": 650, "color": "#facc15", "icon": "🏆"},
+    {"id": "ball_plasma", "slot": "ball", "name": "Plazma Süpernova", "desc": "Yüksek enerjili mor-turuncu plazma topu", "currency": "gems", "price": 40, "color": "#f43f5e", "icon": "🔥"},
+    {"id": "trail_cyan", "slot": "trail", "name": "Buz Mavisi İz", "desc": "Standart neon şut izi", "currency": "coins", "price": 0, "color": "#38bdf8", "icon": "❄️"},
+    {"id": "trail_gold", "slot": "trail", "name": "Altın Yıldırım", "desc": "Şutlarda altın şimşek parçacıkları", "currency": "coins", "price": 350, "color": "#fbbf24", "icon": "⚡"},
+    {"id": "trail_crimson", "slot": "trail", "name": "Kızıl Alev", "desc": "Sert şutlarda alev kırmızısı kuyruk", "currency": "coins", "price": 500, "color": "#ef4444", "icon": "☄️"},
+    {"id": "trail_prism", "slot": "trail", "name": "Hiper Prizma", "desc": "Fütüristik neon eflatun-turkuaz iz", "currency": "gems", "price": 35, "color": "#c084fc", "icon": "🌈"},
+    {"id": "goal_classic", "slot": "goal", "name": "Klasik Konfeti", "desc": "Standart gol kutlama konfetisi", "currency": "coins", "price": 0, "color": "#e2e8f0", "icon": "🎉"},
+    {"id": "goal_cyber", "slot": "goal", "name": "Siber Şok Dalgası", "desc": "Turkuaz holografik enerji patlaması", "currency": "coins", "price": 400, "color": "#06b6d4", "icon": "🌀"},
+    {"id": "goal_gold", "slot": "goal", "name": "Altın Yağmuru", "desc": "Şampiyonlara özel altın konfeti ve ışık", "currency": "coins", "price": 700, "color": "#eab308", "icon": "✨"},
+    {"id": "goal_supernova", "slot": "goal", "name": "Süpernova Patlaması", "desc": "Efsanevi çift dalga plazma gol efekti", "currency": "gems", "price": 50, "color": "#f97316", "icon": "💥"},
+    {"id": "hexpass_pro", "slot": "pass", "name": "HexPass Pro · Sezon 1", "desc": "+%50 XP & Coin bonusu + Pro rozeti + Altın Kupa Topu", "currency": "gems", "price": 100, "color": "#facc15", "icon": "👑"},
+]
+SHOP_BY_ID: Dict[str, Dict[str, Any]] = {item["id"]: item for item in SHOP_CATALOG}
 
 # ---------------------------------------------------------------------------
 # Rank
@@ -181,8 +201,24 @@ def init_db() -> None:
                 "ON hexarena_users (elo DESC, goals DESC);"
             )
             # Safe Migration for Postgres
-            for col in ["gk_matches", "saves", "shots_faced"]:
-                cur.execute(f"ALTER TABLE hexarena_users ADD COLUMN IF NOT EXISTS {col} INTEGER NOT NULL DEFAULT 0;")
+            pg_migrations = [
+                ("gk_matches", "INTEGER NOT NULL DEFAULT 0"),
+                ("saves", "INTEGER NOT NULL DEFAULT 0"),
+                ("shots_faced", "INTEGER NOT NULL DEFAULT 0"),
+                ("coins", "INTEGER NOT NULL DEFAULT 250"),
+                ("gems", "INTEGER NOT NULL DEFAULT 15"),
+                ("xp", "INTEGER NOT NULL DEFAULT 0"),
+                ("streak", "INTEGER NOT NULL DEFAULT 0"),
+                ("last_daily_ts", "DOUBLE PRECISION NOT NULL DEFAULT 0"),
+                ("last_sponsor_ts", "DOUBLE PRECISION NOT NULL DEFAULT 0"),
+                ("owned_items", "TEXT NOT NULL DEFAULT '[\"ball_classic\",\"trail_cyan\",\"goal_classic\"]'"),
+                ("equipped_ball", "TEXT NOT NULL DEFAULT 'ball_classic'"),
+                ("equipped_trail", "TEXT NOT NULL DEFAULT 'trail_cyan'"),
+                ("equipped_goal", "TEXT NOT NULL DEFAULT 'goal_classic'"),
+                ("has_hexpass", "INTEGER NOT NULL DEFAULT 0"),
+            ]
+            for col, col_def in pg_migrations:
+                cur.execute(f"ALTER TABLE hexarena_users ADD COLUMN IF NOT EXISTS {col} {col_def};")
     else:
         with _db_cursor() as cur:
             cur.execute(
@@ -212,11 +248,27 @@ def init_db() -> None:
             cur.execute("CREATE INDEX IF NOT EXISTS idx_users_token ON users (token);")
             cur.execute("CREATE INDEX IF NOT EXISTS idx_users_elo ON users (elo DESC, goals DESC);")
             # Safe Migration for SQLite
-            for col in ["gk_matches", "saves", "shots_faced"]:
+            sq_migrations = [
+                ("gk_matches", "INTEGER NOT NULL DEFAULT 0"),
+                ("saves", "INTEGER NOT NULL DEFAULT 0"),
+                ("shots_faced", "INTEGER NOT NULL DEFAULT 0"),
+                ("coins", "INTEGER NOT NULL DEFAULT 250"),
+                ("gems", "INTEGER NOT NULL DEFAULT 15"),
+                ("xp", "INTEGER NOT NULL DEFAULT 0"),
+                ("streak", "INTEGER NOT NULL DEFAULT 0"),
+                ("last_daily_ts", "REAL NOT NULL DEFAULT 0"),
+                ("last_sponsor_ts", "REAL NOT NULL DEFAULT 0"),
+                ("owned_items", "TEXT NOT NULL DEFAULT '[\"ball_classic\",\"trail_cyan\",\"goal_classic\"]'"),
+                ("equipped_ball", "TEXT NOT NULL DEFAULT 'ball_classic'"),
+                ("equipped_trail", "TEXT NOT NULL DEFAULT 'trail_cyan'"),
+                ("equipped_goal", "TEXT NOT NULL DEFAULT 'goal_classic'"),
+                ("has_hexpass", "INTEGER NOT NULL DEFAULT 0"),
+            ]
+            for col, col_def in sq_migrations:
                 try:
-                    cur.execute(f"ALTER TABLE users ADD COLUMN {col} INTEGER NOT NULL DEFAULT 0;")
+                    cur.execute(f"ALTER TABLE users ADD COLUMN {col} {col_def};")
                 except sqlite3.OperationalError:
-                    pass # Column already exists
+                    pass
     _INITIALIZED = True
 
 
@@ -240,6 +292,22 @@ def _format_user(row: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     shots_faced = int(row.get("shots_faced") or 0)
     save_pct = round((saves / shots_faced) * 100, 1) if shots_faced > 0 else 0.0
     
+    try:
+        owned = json.loads(row.get("owned_items") or "[]")
+        if not isinstance(owned, list):
+            owned = list(DEFAULT_OWNED_ITEMS)
+    except Exception:
+        owned = list(DEFAULT_OWNED_ITEMS)
+    for d in DEFAULT_OWNED_ITEMS:
+        if d not in owned:
+            owned.append(d)
+    xp = int(row.get("xp") or 0)
+    level = 1 + xp // 250
+    now = time.time()
+    last_daily = float(row.get("last_daily_ts") or 0)
+    daily_ready = (now - last_daily) >= 20 * 3600
+    last_sponsor = float(row.get("last_sponsor_ts") or 0)
+    sponsor_cd = max(0, int(600 - (now - last_sponsor)))
     return {
         "username": str(row["username"]),
         "elo": elo,
@@ -255,6 +323,20 @@ def _format_user(row: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
         "saves": saves,
         "shots_faced": shots_faced,
         "save_pct": save_pct,
+        "coins": int(row.get("coins") if row.get("coins") is not None else 250),
+        "gems": int(row.get("gems") if row.get("gems") is not None else 15),
+        "xp": xp,
+        "level": level,
+        "xp_in_level": xp % 250,
+        "xp_next": 250,
+        "streak": int(row.get("streak") or 0),
+        "daily_ready": daily_ready,
+        "sponsor_cd": sponsor_cd,
+        "owned_items": owned,
+        "equipped_ball": str(row.get("equipped_ball") or "ball_classic"),
+        "equipped_trail": str(row.get("equipped_trail") or "trail_cyan"),
+        "equipped_goal": str(row.get("equipped_goal") or "goal_classic"),
+        "has_hexpass": bool(int(row.get("has_hexpass") or 0)),
     }
 
 
@@ -428,6 +510,9 @@ def record_match_result(
         row = _get_row_by_username(cur, clean)
         if not row:
             return None
+        pass_mult = 1.5 if int(row.get("has_hexpass") or 0) else 1.0
+        reward_coins = int(((45 if d_win else 22 if d_draw else 12) + g * 12 + a * 7 + d_saves * 8 + (25 if d_mvp else 0)) * pass_mult)
+        reward_xp = int(((65 if d_win else 35 if d_draw else 20) + g * 15 + a * 10 + d_saves * 10 + (30 if d_mvp else 0)) * pass_mult)
         sql, params = _query(
             """
             UPDATE {tbl}
@@ -442,16 +527,20 @@ def record_match_result(
                 saves = saves + ?,
                 shots_faced = shots_faced + ?,
                 elo = GREATEST(?, elo + ?),
+                coins = coins + ?,
+                xp = xp + ?,
                 updated_at = ?
             WHERE id = ?;
             """.format(tbl=_TABLE),
-            (d_win, d_draw, d_loss, g, a, d_mvp, d_gk, d_saves, d_faced, ELO_FLOOR, delta_elo, time.time(), int(row["id"])),
+            (d_win, d_draw, d_loss, g, a, d_mvp, d_gk, d_saves, d_faced, ELO_FLOOR, delta_elo, reward_coins, reward_xp, time.time(), int(row["id"])),
         )
         if not USE_POSTGRES:
-            # SQLite lacks GREATEST; emulate with MAX(), which works with 2 args.
             sql = sql.replace("GREATEST(", "MAX(")
         cur.execute(sql, params)
-        return _format_user(_get_row_by_id(cur, int(row["id"])))
+        formatted = _format_user(_get_row_by_id(cur, int(row["id"])))
+        if formatted:
+            formatted["last_reward"] = {"coins": reward_coins, "xp": reward_xp}
+        return formatted
 
 
 def get_leaderboard(limit: int = 15) -> List[Dict[str, Any]]:
@@ -470,3 +559,136 @@ def get_leaderboard(limit: int = 15) -> List[Dict[str, Any]]:
         cur.execute(sql, params)
         rows = _fetchall(cur)
     return [_format_user(r) for r in rows if r]
+
+
+# ---------------------------------------------------------------------------
+# Economy, Shop, Daily Streak & Sponsor Chest
+# ---------------------------------------------------------------------------
+def claim_daily_reward(username: str) -> Dict[str, Any]:
+    init_db()
+    now = time.time()
+    with _db_cursor() as cur:
+        row = _get_row_by_username(cur, _clean_username(username))
+        if not row:
+            return {"ok": False, "error": "Kullanıcı bulunamadı."}
+        last_ts = float(row.get("last_daily_ts") or 0)
+        if (now - last_ts) < 20 * 3600:
+            rem_h = max(1, int((20 * 3600 - (now - last_ts)) // 3600))
+            return {"ok": False, "error": f"Günlük ödül için ~{rem_h} saat kaldı."}
+        prev_streak = int(row.get("streak") or 0)
+        new_streak = (prev_streak + 1) if (now - last_ts) < 48 * 3600 else 1
+        bonus_coins = min(350, 100 + (new_streak - 1) * 40)
+        bonus_gems = 5 if (new_streak % 3 == 0) else 2
+        sql, params = _query(
+            "UPDATE {tbl} SET coins = coins + ?, gems = gems + ?, streak = ?, last_daily_ts = ?, updated_at = ? WHERE id = ?;".format(tbl=_TABLE),
+            (bonus_coins, bonus_gems, new_streak, now, now, int(row["id"])),
+        )
+        cur.execute(sql, params)
+        user = _format_user(_get_row_by_id(cur, int(row["id"])))
+        return {"ok": True, "user": user, "reward": {"coins": bonus_coins, "gems": bonus_gems, "streak": new_streak}}
+
+
+def claim_sponsor_chest(username: str) -> Dict[str, Any]:
+    init_db()
+    now = time.time()
+    with _db_cursor() as cur:
+        row = _get_row_by_username(cur, _clean_username(username))
+        if not row:
+            return {"ok": False, "error": "Kullanıcı bulunamadı."}
+        last_ts = float(row.get("last_sponsor_ts") or 0)
+        if (now - last_ts) < 600:
+            rem_s = max(1, int(600 - (now - last_ts)))
+            return {"ok": False, "error": f"Sponsor sandığı {rem_s} sn sonra hazır."}
+        bonus_coins = 80
+        bonus_gems = 3
+        sql, params = _query(
+            "UPDATE {tbl} SET coins = coins + ?, gems = gems + ?, last_sponsor_ts = ?, updated_at = ? WHERE id = ?;".format(tbl=_TABLE),
+            (bonus_coins, bonus_gems, now, now, int(row["id"])),
+        )
+        cur.execute(sql, params)
+        user = _format_user(_get_row_by_id(cur, int(row["id"])))
+        return {"ok": True, "user": user, "reward": {"coins": bonus_coins, "gems": bonus_gems}}
+
+
+def buy_shop_item(username: str, item_id: str) -> Dict[str, Any]:
+    init_db()
+    item = SHOP_BY_ID.get(str(item_id or "").strip())
+    if not item:
+        return {"ok": False, "error": "Ürün bulunamadı."}
+    now = time.time()
+    with _db_cursor() as cur:
+        row = _get_row_by_username(cur, _clean_username(username))
+        if not row:
+            return {"ok": False, "error": "Kullanıcı bulunamadı."}
+        try:
+            owned = json.loads(row.get("owned_items") or "[]")
+            if not isinstance(owned, list):
+                owned = list(DEFAULT_OWNED_ITEMS)
+        except Exception:
+            owned = list(DEFAULT_OWNED_ITEMS)
+        if item["id"] in owned or (item["slot"] == "pass" and int(row.get("has_hexpass") or 0)):
+            return {"ok": False, "error": "Bu ürüne zaten sahipsin."}
+        coins = int(row.get("coins") or 0)
+        gems = int(row.get("gems") or 0)
+        price = int(item["price"])
+        if item["currency"] == "gems":
+            if gems < price:
+                return {"ok": False, "error": f"Yetersiz HexGem ({price} gerekli)."}
+            gems -= price
+        else:
+            if coins < price:
+                return {"ok": False, "error": f"Yetersiz HexCoin ({price} gerekli)."}
+            coins -= price
+        owned.append(item["id"])
+        has_pass = int(row.get("has_hexpass") or 0)
+        eq_ball = str(row.get("equipped_ball") or "ball_classic")
+        eq_trail = str(row.get("equipped_trail") or "trail_cyan")
+        eq_goal = str(row.get("equipped_goal") or "goal_classic")
+        if item["slot"] == "ball":
+            eq_ball = item["id"]
+        elif item["slot"] == "trail":
+            eq_trail = item["id"]
+        elif item["slot"] == "goal":
+            eq_goal = item["id"]
+        elif item["slot"] == "pass":
+            has_pass = 1
+            if "ball_gold" not in owned:
+                owned.append("ball_gold")
+            eq_ball = "ball_gold"
+        sql, params = _query(
+            """
+            UPDATE {tbl}
+            SET coins = ?, gems = ?, owned_items = ?, equipped_ball = ?, equipped_trail = ?, equipped_goal = ?, has_hexpass = ?, updated_at = ?
+            WHERE id = ?;
+            """.format(tbl=_TABLE),
+            (coins, gems, json.dumps(owned), eq_ball, eq_trail, eq_goal, has_pass, now, int(row["id"])),
+        )
+        cur.execute(sql, params)
+        user = _format_user(_get_row_by_id(cur, int(row["id"])))
+        return {"ok": True, "user": user, "item": item}
+
+
+def equip_shop_item(username: str, item_id: str) -> Dict[str, Any]:
+    init_db()
+    item = SHOP_BY_ID.get(str(item_id or "").strip())
+    if not item or item["slot"] not in ("ball", "trail", "goal"):
+        return {"ok": False, "error": "Kuşanılamayan ürün."}
+    now = time.time()
+    with _db_cursor() as cur:
+        row = _get_row_by_username(cur, _clean_username(username))
+        if not row:
+            return {"ok": False, "error": "Kullanıcı bulunamadı."}
+        try:
+            owned = json.loads(row.get("owned_items") or "[]")
+        except Exception:
+            owned = list(DEFAULT_OWNED_ITEMS)
+        if item["id"] not in owned and item["price"] > 0:
+            return {"ok": False, "error": "Önce bu ürünü satın almalısın."}
+        col = {"ball": "equipped_ball", "trail": "equipped_trail", "goal": "equipped_goal"}[item["slot"]]
+        sql, params = _query(
+            f"UPDATE {_TABLE} SET {col} = ?, updated_at = ? WHERE id = ?;",
+            (item["id"], now, int(row["id"])),
+        )
+        cur.execute(sql, params)
+        user = _format_user(_get_row_by_id(cur, int(row["id"])))
+        return {"ok": True, "user": user}

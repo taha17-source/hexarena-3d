@@ -228,7 +228,15 @@ export class Game {
       onKick: (ev) => {
         this.arena.triggerKick(ev.x, ev.z, ev.power, ev.team, ev.isLoft);
         if (this.phase === 'lobby') return;
-        if (!ev.isPass && ev.power > 0.65) {
+        if (!ev.isPass && ev.speedKmh >= 110) {
+          Sfx.boom();
+          this.arena.triggerWallPulse(0.75);
+          this.hud?.showToast?.(`🔥 HİPER ŞUT · ${ev.speedKmh} km/s`, 'gold', 1500);
+        } else if (!ev.isPass && ev.speedKmh >= 95) {
+          Sfx.boom();
+          this.arena.triggerWallPulse(0.45);
+          this.hud?.showToast?.(`⚡ SONİK ŞUT · ${ev.speedKmh} km/s`, 'info', 1300);
+        } else if (!ev.isPass && ev.power > 0.65) {
           Sfx.boom();
         } else {
           Sfx.kick(0.35 + ev.power * 0.6);
@@ -243,7 +251,16 @@ export class Game {
         this.arena.triggerPostHit(ev.x, ev.z, ev.power);
         if (this.phase === 'lobby') return;
         Sfx.clang();
+        Sfx.vibrate?.('postHit');
         if (ev.power > 0.45) Sfx.crowd('near-miss');
+      },
+      onAerial: (ev) => {
+        this.arena.triggerKick(ev.x, ev.z, 0.8, ev.team, true);
+        if (this.phase === 'lobby') return;
+        Sfx.boom();
+        Sfx.vibrate?.('shot');
+        const lbl = ev.callType === 'header' ? '💥 KAFA VURUŞU!' : '⚡ VOLE!';
+        this.hud?.showToast?.(`${lbl} (${ev.speedKmh} km/s)`, 'gold', 1500);
       },
       onWallHit: (ev) => {
         this.arena.triggerWallPulse(ev.power * 0.45);
@@ -345,7 +362,9 @@ export class Game {
       },
       onFreeKick: (ev) => {
         if (this.phase === 'lobby' || this.phase === 'goal' || this.phase === 'restart') return;
-        Sfx.whistle('kickoff');
+        Sfx.whistle('foul');
+        Sfx.vibrate?.('slideTackle');
+        this._issueFoulCard(ev.targetIndex, ev.power >= 2);
         this.hud?.showToast?.('🚨 FAUL! Serbest vuruş', 'error', 2000);
         const b = this.physics.ball;
         const goalSign = ev.team === MATCH.TEAM_BLUE ? 1 : -1;
@@ -813,6 +832,15 @@ export class Game {
     this.arena.applyTheme(this.theme);
   }
 
+  applyCosmetics(user) {
+    if (!user) return;
+    this.arena.applyCosmetics?.({
+      ball: user.equipped_ball,
+      trail: user.equipped_trail,
+      goal: user.equipped_goal,
+    });
+  }
+
   setQuality(presetKey) {
     this.quality = presetKey || 'auto';
     const preset = QUALITY_PRESETS[this.quality] || QUALITY_PRESETS.auto;
@@ -967,7 +995,10 @@ export class Game {
     if (!this._fkAim) return;
     this._fkAim = null;
     this._spAuto = null;
+    this.physics.setPieceLock = '';
     this.arena.setFreeKickCamera(0, 0, 1, false);
+    this.arena.setThrowInCamera?.(0, 0, 1, false);
+    this.arena.setTargetReticle?.(0, 0, false);
     this.arena.setFkArc(null, 0);
     this.arena.setFkGkLine?.(0, 0, 0, 0, false);
     this.hud?.showFkAim?.(false);
@@ -1046,8 +1077,15 @@ export class Game {
     const dx = ev.clientX - a.sx;
     const dy = ev.clientY - a.sy;
     // Çizgi kontrolü sertlikten TAMAMEN bağımsız: sağa/sola = yön, yukarı/aşağı = hedef yüksekliği
-    a.yawOff = Math.max(-1.35, Math.min(1.35, (a.startYawOff || 0) + dx * 0.0052));
+    const maxYaw = a.mode === 'throw-in' ? 1.25 : 1.35;
+    a.yawOff = Math.max(-maxYaw, Math.min(maxYaw, (a.startYawOff || 0) + dx * 0.0052));
     a.targetY = Math.max(0.25, Math.min(3.5, (a.startTargetY ?? 1.65) + (-dy) * 0.012));
+    const taker = this.physics.players[this.humanIndex];
+    if (taker) {
+      const yNow = a.baseYaw + a.yawOff;
+      taker.facingX = Math.cos(yNow);
+      taker.facingZ = Math.sin(yNow);
+    }
     this._updateFkArc();
   }
 
@@ -1069,6 +1107,23 @@ export class Game {
     const power = a.sliderPower !== null && a.sliderPower !== undefined ? a.sliderPower : (a.dragPower || 0.65);
     const style = a.style || 'normal';
     const targetY = a.targetY !== undefined ? a.targetY : 1.65;
+    if (a.mode === 'throw-in') {
+      // İki elle taç atışı: baş üstünden (1.85m) sahaya temiz parabol
+      const speed = 8.5 + power * 10.5;
+      const vy = Math.max(1.2, Math.min(7.8, 1.4 + targetY * 1.45 + power * 1.5));
+      return { power, speed, vy, curve: 0 };
+    }
+    if (a.mode === 'corner') {
+      // Korner ortası: ceza sahasına kavisli/havadan orta
+      let speed = 13.5 + power * 11.5;
+      let curve = 0;
+      let vy = Math.max(3.2, Math.min(10.5, 4.0 + targetY * 1.35 + power * 1.8));
+      if (style === 'curve_l') curve = -12.0;
+      else if (style === 'curve_r') curve = 12.0;
+      else if (style === 'power') { speed += 4.5; vy *= 0.72; }
+      else if (style === 'chip') { speed *= 0.85; vy += 2.2; }
+      return { power, speed, vy, curve };
+    }
     // Sertlik çubuğu YALNIZCA topun gidiş hızını belirler; çizginin hedef yüksekliği (targetY) sabit kalır!
     let speed = 15 + power * 18;
     let curve = 0;
@@ -1129,20 +1184,35 @@ export class Game {
     const b = this.physics.ball;
     const { power, speed, vy: initVy, curve: initSpin } = this._getFkShotParams(a);
     a.effectivePower = power;
-    const yaw = this._fkAssistedYaw(a, a.baseYaw + a.yawOff, initSpin);
-    // Gerçek şut topu vurucunun ayağından spawnDist ötede başlar
-    // (_releaseBall); yay aynı noktadan çizilmezse ~0.3m sapar.
+    const isThrow = a.mode === 'throw-in';
+    const isCorner = a.mode === 'corner';
+    const yaw = (isThrow || isCorner)
+      ? (a.baseYaw + a.yawOff)
+      : this._fkAssistedYaw(a, a.baseYaw + a.yawOff, initSpin);
     const taker = this.physics.players[this.humanIndex];
-    const spawnDist = taker ? taker.r + b.r + 0.14 : 0;
+    const spawnDist = taker ? taker.r + b.r + (isThrow ? 0.18 : 0.14) : 0;
     const startX = taker ? taker.x + Math.cos(yaw) * spawnDist : b.x;
     const startZ = taker ? taker.z + Math.sin(yaw) * spawnDist : b.z;
+    const startY = isThrow ? 1.85 : Math.max(b.y, 0.02);
     const n = this.physics.simulateArc(
-      startX, Math.max(b.y, 0.02), startZ,
+      startX, startY, startZ,
       Math.cos(yaw) * speed, initVy, Math.sin(yaw) * speed, initSpin,
       this._fkArcBuf
     );
     this.arena.setFkArc(this._fkArcBuf, n);
     this.arena.setFreeKickYaw?.(yaw);
+    // Holografik iniş hedef halkasını yayın yere değdiği son noktaya yerleştir
+    if (n >= 2) {
+      const lx = this._fkArcBuf[(n - 1) * 3];
+      const lz = this._fkArcBuf[(n - 1) * 3 + 2];
+      this.arena.setTargetReticle?.(lx, lz, true);
+    } else {
+      this.arena.setTargetReticle?.(0, 0, false);
+    }
+    if (isThrow || isCorner) {
+      this.arena.setFkGkLine?.(0, 0, 0, 0, false);
+      return;
+    }
 
     // Kalecinin atlayış çizgisi: gerçek kavisli yayın kale çizgisini kestiği nokta
     const goalX = Math.cos(yaw) >= 0 ? PITCH.HALF_W : -PITCH.HALF_W;
@@ -1178,9 +1248,18 @@ export class Game {
     const p = this.physics.players[this.humanIndex];
     if (!p) return;
     const { speed, vy, curve } = this._getFkShotParams(a);
-    // Önizlemeyle birebir aynı köşe yardımı (bkz. _fkAssistedYaw)
-    const yaw = this._fkAssistedYaw(a, a.baseYaw + a.yawOff, curve);
-    const ok = this.physics.executeFreeKick(p, Math.cos(yaw), Math.sin(yaw), speed, vy, curve);
+    const isThrow = a.mode === 'throw-in';
+    const isCorner = a.mode === 'corner';
+    const yaw = (isThrow || isCorner)
+      ? (a.baseYaw + a.yawOff)
+      : this._fkAssistedYaw(a, a.baseYaw + a.yawOff, curve);
+    let ok = false;
+    if (isThrow) {
+      this.arena.triggerThrowInAnim?.();
+      ok = this.physics.executeThrowIn(p, Math.cos(yaw), Math.sin(yaw), speed, vy);
+    } else {
+      ok = this.physics.executeFreeKick(p, Math.cos(yaw), Math.sin(yaw), speed, vy, curve);
+    }
     if (ok) {
       this._endFkAim();
       this.phase = this._preRestartPhase === 'golden_goal' ? 'golden_goal' : 'playing';
@@ -1206,49 +1285,98 @@ export class Game {
       this.controls.setEnabled(false);
       this.controls.reset();
     }
-    // Duran top: herkes dursun, rakip kullananın yanına sokulmasın
+    // Duran top: herkes dursun + frikikte gerçek 2 kişilik baraj
     const b = this.physics.ball;
     const carrier = b.carrierIndex >= 0 ? this.physics.players[b.carrierIndex] : null;
+    const fkOppHalf = kind === 'free-kick' && carrier && (carrier.team === MATCH.TEAM_BLUE ? b.x > -2 : b.x < 2);
+    const wallDefenders = [];
     for (let i = 0; i < 6; i++) {
       const pl = this.physics.players[i];
       pl.slideTimer = 0;
       pl.vx = 0;
       pl.vz = 0;
-      const minWallDist = kind === 'free-kick' ? 7.8 : 5.5;
-      if (carrier && i !== b.carrierIndex && pl.team !== carrier.team && !pl.isGK) {
-        const dx = pl.x - b.x;
-        const dz = pl.z - b.z;
-        const d = Math.hypot(dx, dz);
-        if (d < minWallDist && d > 1e-4) {
-          pl.x = Math.max(-PITCH.HALF_W + 0.6, Math.min(PITCH.HALF_W - 0.6, b.x + (dx / d) * minWallDist));
-          pl.z = Math.max(-PITCH.HALF_H + 0.6, Math.min(PITCH.HALF_H - 0.6, b.z + (dz / d) * minWallDist));
+      if (carrier && i !== b.carrierIndex && pl.team !== carrier.team && !pl.isGK && pl.active) {
+        if (fkOppHalf && !this._practice) {
+          wallDefenders.push(pl);
+        } else {
+          const minWallDist = kind === 'free-kick' ? 7.4 : (kind === 'throw-in' ? 4.2 : 5.5);
+          const dx = pl.x - b.x;
+          const dz = pl.z - b.z;
+          const d = Math.hypot(dx, dz);
+          if (d < minWallDist && d > 1e-4) {
+            pl.x = Math.max(-PITCH.HALF_W + 0.6, Math.min(PITCH.HALF_W - 0.6, b.x + (dx / d) * minWallDist));
+            pl.z = Math.max(-PITCH.HALF_H + 0.6, Math.min(PITCH.HALF_H - 0.6, b.z + (dz / d) * minWallDist));
+          }
         }
       }
     }
+    if (fkOppHalf && wallDefenders.length > 0 && carrier) {
+      const oppGoalX = carrier.team === MATCH.TEAM_BLUE ? PITCH.HALF_W : -PITCH.HALF_W;
+      const nearPostZ = (b.z >= 0 ? 1 : -1) * (PITCH.GOAL_HALF_W - 0.6);
+      const dx = oppGoalX - b.x;
+      const dz = nearPostZ - b.z;
+      const len = Math.hypot(dx, dz) || 1;
+      const ux = dx / len;
+      const uz = dz / len;
+      const tx = -uz;
+      const tz = ux;
+      const wallDist = Math.min(7.2, Math.max(4.5, len - 2.2));
+      for (let wi = 0; wi < Math.min(2, wallDefenders.length); wi++) {
+        const off = (wi - (Math.min(2, wallDefenders.length) - 1) * 0.5) * 0.78;
+        const wp = wallDefenders[wi];
+        wp.x = Math.max(-PITCH.HALF_W + 1.2, Math.min(PITCH.HALF_W - 1.2, b.x + ux * wallDist + tx * off));
+        wp.z = Math.max(-PITCH.HALF_H + 1.0, Math.min(PITCH.HALF_H - 1.0, b.z + uz * wallDist + tz * off));
+        wp.facingX = -ux;
+        wp.facingZ = -uz;
+      }
+    }
 
-    // İnsan frikik/penaltı kullanıyorsa nişan modu: kamera arkaya, çizerek vuruş.
-    // Yalnızca penaltıda veya rakip yarı sahadaki frikikte; kendi yarı sahada normal akış.
+    // LED saha kenarı fütüristik nabız efekti
+    this.arena.triggerWallPulse?.(0.42);
+
+    // İnsan duran top kullanıyorsa:
+    // - Taç: 1. şahıs oyuncu gözü + iki elle baş üstü atış
+    // - Korner: köşe bayrağı arkası kavisli orta kamerası
+    // - Penaltı / rakip yarı saha frikik: balistik nişan kamerası
     const inOppHalf = carrier && (carrier.team === MATCH.TEAM_BLUE ? b.x > -2 : b.x < 2);
-    const useFkAim = carrier && carrier.isHuman && (kind === 'penalty' || (kind === 'free-kick' && inOppHalf));
-    if (useFkAim) {
-      const goalX = carrier.team === MATCH.TEAM_BLUE ? PITCH.HALF_W : -PITCH.HALF_W;
+    const isThrowIn = kind === 'throw-in' && carrier && carrier.isHuman;
+    const isCorner = kind === 'corner' && carrier && carrier.isHuman;
+    const isFkOrPen = carrier && carrier.isHuman && (kind === 'penalty' || (kind === 'free-kick' && inOppHalf));
+
+    if (isThrowIn || isCorner || isFkOrPen) {
+      const goalSign = carrier.team === MATCH.TEAM_BLUE ? 1 : -1;
+      const goalX = goalSign * PITCH.HALF_W;
+      let baseYaw;
+      if (isThrowIn) {
+        // Sahaya dik içe bakış (üst kenardaysa +Z, alt kenardaysa -Z)
+        const inSignZ = b.z > 0 ? -1 : 1;
+        baseYaw = inSignZ > 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
+        this.arena.setThrowInCamera?.(b.x, b.z, inSignZ, true);
+      } else if (isCorner) {
+        baseYaw = Math.atan2(-b.z, (goalSign * (PITCH.HALF_W - 8.5)) - b.x);
+        this.arena.setFreeKickCamera(b.x, b.z, goalSign, true, true);
+      } else {
+        baseYaw = Math.atan2(-b.z, goalX - b.x);
+        this.arena.setFreeKickCamera(b.x, b.z, goalSign, true, false);
+      }
       this._fkAim = {
+        mode: kind,
         dragId: null, sx: 0, sy: 0, lastX: 0, lastT: 0, velX: 0,
-        yawOff: 0, targetY: 1.65, curve: 0, dragPower: 0.65, sliderPower: 0.65, effectivePower: 0.65,
+        yawOff: 0, targetY: isThrowIn ? 1.2 : 1.65, curve: 0,
+        dragPower: 0.65, sliderPower: 0.65, effectivePower: 0.65,
         style: 'normal',
-        baseYaw: Math.atan2(-b.z, goalX - b.x),
+        baseYaw,
       };
       this.restartTimer = 20.5;
       this._spAuto = { kind, timer: 0, max: 20.0, spotX: b.x, spotZ: b.z };
       this.hud?.setSetPieceTimer?.(0);
-      this.arena.setFreeKickCamera(b.x, b.z, carrier.team === MATCH.TEAM_BLUE ? 1 : -1, true);
       this.controls.setFkAimMode?.(true);
-      this.hud?.showFkAim?.(true);
+      this.hud?.showFkAim?.(true, kind);
       this.hud?.setFkPower?.(0.65);
       this.controls.setEnabled(true);
       this._updateFkArc();
     } else if (carrier && carrier.isHuman) {
-      // Taç, korner, aut veya kendi yarı sahadaki frikikte 20 sn otomatik aksiyon çizgisi
+      // Kale vuruşu (aut) veya kendi yarı sahadaki frikikte 20 sn otomatik aksiyon çizgisi
       this._spAuto = { kind: kind || 'set-piece', timer: 0, max: 20.0, spotX: b.x, spotZ: b.z };
       this.hud?.setSetPieceTimer?.(0);
     } else {
@@ -1256,12 +1384,15 @@ export class Game {
       this.hud?.setSetPieceTimer?.(null);
     }
 
-    // Bot kullanan topu sürerek başlamaz: penaltıda şut, frikik/autta pas oynar
+    // Bot kullanan topu sürerek başlamaz: penaltıda şut, taçta elle atış, kornerde orta, frikik/autta pas
     if (carrier && carrier.isBot) {
       const bs = this.ai.botStates[b.carrierIndex];
       if (bs) {
         bs.restartPlay = kind === 'penalty' ? 'shoot'
+          : kind === 'throw-in' ? 'throw-in'
+          : kind === 'corner' ? 'corner'
           : (kind === 'free-kick' || kind === 'goal-kick') ? 'pass' : null;
+        if (bs.restartPlay) bs.thinkTimer = 0;
       }
     }
   }
@@ -1279,6 +1410,24 @@ export class Game {
     this.goBannerTimer = 0;
     this.controls.setEnabled(false);
     this.controls.reset();
+  }
+
+  _issueFoulCard(offenderIdx, severe = false) {
+    if (offenderIdx === undefined || offenderIdx < 0) return;
+    const p = this.physics.players[offenderIdx];
+    if (!p || !p.active || p.isGK) return;
+    p.yellowCards = (p.yellowCards || 0) + (severe ? 2 : 1);
+    if (p.yellowCards >= 2) {
+      p.yellowCards = 0;
+      p.sinBinTimer = 10.0;
+      p.active = false;
+      p.hasBall = false;
+      p.x = 0;
+      p.z = p.team === MATCH.TEAM_BLUE ? -(PITCH.HALF_H + 1.5) : (PITCH.HALF_H + 1.5);
+      this.hud?.showToast?.(`🟥 KIRMIZI KART! ${p.name} 10 sn ceza kutusunda`, 'error', 2600);
+    } else {
+      this.hud?.showToast?.(`🟨 SARI KART! ${p.name}`, 'gold', 2000);
+    }
   }
 
   _handleGoalScored(ev) {
@@ -1336,6 +1485,9 @@ export class Game {
 
     this.phase = 'goal';
     this.goalTimer = MATCH.GOAL_CELEBRATION_SEC;
+    this._goalHitstop = 0.055;
+    this._goalSlowT = 0.72;
+    Sfx.vibrate?.('goal');
     this._wasGoldenGoalFinish = wasGoldenGoal;
   }
 
@@ -1445,7 +1597,16 @@ export class Game {
         this.phase === 'restart';
 
       if (canStepPhysics) {
-        this._accumulator = Math.min(this._accumulator + dt, PHYSICS.FIXED_DT * 4);
+        let simScale = 1.0;
+        if (this._goalHitstop > 0) {
+          this._goalHitstop = Math.max(0, this._goalHitstop - dt);
+          simScale = 0.0;
+        } else if (this._goalSlowT > 0) {
+          this._goalSlowT = Math.max(0, this._goalSlowT - dt);
+          const u = 1 - this._goalSlowT / 0.72;
+          simScale = 0.26 + 0.74 * (u * u);
+        }
+        this._accumulator = Math.min(this._accumulator + dt * simScale, PHYSICS.FIXED_DT * 4);
         let firstTick = true;
 
         while (this._accumulator >= PHYSICS.FIXED_DT) {
@@ -1489,7 +1650,7 @@ export class Game {
             }
           }
 
-          this.physics.step(PHYSICS.FIXED_DT, this.phase !== 'goal');
+          this.physics.step(PHYSICS.FIXED_DT, this.phase === 'playing' || this.phase === 'golden_goal');
           didPhysicsStep = true;
         }
       }
@@ -1804,6 +1965,9 @@ export class Game {
   _syncHud(dt) {
     if (!this.hud) return;
 
+    if (this.phase === 'playing' || this.phase === 'golden_goal' || this.phase === 'restart') {
+      this.hud.updateMiniRadar?.(dt, this.physics.players, this.physics.ball, this.humanIndex);
+    }
     if (this._practice) this._pollPractice(dt);
 
     // Antrenman görevi ilerlemesi (serbest oyunda ilk sefer)

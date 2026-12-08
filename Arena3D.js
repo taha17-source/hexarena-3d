@@ -124,15 +124,17 @@ function buildBallTexture() {
 
 function buildHalfPerimeterPoints(sideSign) {
   const pts = [];
-  const hw = PITCH.HALF_W;
-  const hh = PITCH.HALF_H;
+  // LED reklam panoları gerçek saha çizgisinin 2.4m dışında durur (taç çizgisi net belli olur)
+  const apron = 2.4;
+  const hw = PITCH.HALF_W + apron;
+  const hh = PITCH.HALF_H + apron;
   const r = PITCH.CORNER_RADIUS;
   const cx = hw - r;
   const cz = hh - r;
   const segs = 10;
 
-  pts.push({ x: sideSign * 0.0, z: sideSign * PITCH.GOAL_HALF_W });
-  pts.push({ x: sideSign * hw, z: sideSign * PITCH.GOAL_HALF_W });
+  pts.push({ x: sideSign * 0.0, z: sideSign * (PITCH.GOAL_HALF_W + 0.6) });
+  pts.push({ x: sideSign * hw, z: sideSign * (PITCH.GOAL_HALF_W + 0.6) });
   pts.push({ x: sideSign * hw, z: sideSign * cz });
 
   for (let i = 1; i <= segs; i++) {
@@ -150,7 +152,7 @@ function buildHalfPerimeterPoints(sideSign) {
     pts.push({ x: px, z: pz });
   }
 
-  pts.push({ x: -sideSign * hw, z: sideSign * PITCH.GOAL_HALF_W });
+  pts.push({ x: -sideSign * hw, z: sideSign * (PITCH.GOAL_HALF_W + 0.6) });
   return pts.slice(1);
 }
 
@@ -474,8 +476,8 @@ export class Arena3D {
     const flagMat = new THREE.MeshBasicMaterial({ color: 0xfacc15, side: THREE.DoubleSide });
     this.cornerFlags = new THREE.InstancedMesh(flagGeo, flagMat, 4);
 
-    const cx = PITCH.HALF_W - 0.85;
-    const cz = PITCH.HALF_H - 0.85;
+    const cx = PITCH.HALF_W;
+    const cz = PITCH.HALF_H;
     const corners = [[-cx, -cz], [cx, -cz], [-cx, cz], [cx, cz]];
     for (let i = 0; i < 4; i++) {
       this._mat4.makeTranslation(corners[i][0], 0, corners[i][1]);
@@ -707,10 +709,12 @@ export class Arena3D {
       roughness: 0.34,
       metalness: 0.08,
     });
+    this.ballMat = ballMat;
     this.ballMesh = new THREE.Mesh(ballGeo, ballMat);
     this.ballMesh.castShadow = true;
     this.ballMesh.position.set(0, PHYSICS.BALL_RADIUS, 0);
     this.scene.add(this.ballMesh);
+    this._cosmetics = { ball: 'ball_classic', trail: 'trail_cyan', goal: 'goal_classic' };
 
     this._syncTeamColors(getThemePreset(this.themeName));
   }
@@ -955,6 +959,13 @@ export class Arena3D {
     this._goalFlash = 0.45;
     this._camShake = 0.18;
     this._wallPulse = 0.45;
+    const gCos = this._cosmetics?.goal;
+    if (gCos && gCos !== 'goal_classic') {
+      const s = this._shocks[this._shockCursor];
+      this._shockCursor = (this._shockCursor + 1) % SHOCK_POOL_SIZE;
+      s.active = true; s.x = x; s.z = z; s.life = 0; s.maxLife = 0.65; s.scale = 3.2;
+      s.color = gCos === 'goal_gold' ? 0xfacc15 : gCos === 'goal_cyber' ? 0x22d3ee : 0xf97316;
+    }
 
     if (scoringTeam === MATCH.TEAM_RED) {
       this._netBlueImpact = 1.0;
@@ -991,6 +1002,7 @@ export class Arena3D {
     const bx = b.prevX + (b.x - b.prevX) * alpha;
     const by = b.prevY + (b.y - b.prevY) * alpha;
     const bz = b.prevZ + (b.z - b.prevZ) * alpha;
+    this.ballMesh.visible = !this._throwInCamOn;
     this.ballMesh.position.set(bx, by + PHYSICS.BALL_RADIUS, bz);
     this.ballMesh.rotation.set(b.rotX, b.rotY, b.rotZ);
 
@@ -1035,7 +1047,7 @@ export class Arena3D {
 
       if (p.isHuman) humanP = p;
 
-      const isFirstPersonGk = !isLobby && !this._fkCamOn && p.isHuman && (this._gkCamOn || p.isGK);
+      const isFirstPersonGk = !isLobby && p.isHuman && (this._throwInCamOn || (!this._fkCamOn && (this._gkCamOn || p.isGK)));
       const gkScale = p.isGK ? 1.13 : 1.0;
 
       const px = p.prevX + (p.x - p.prevX) * alpha;
@@ -1167,17 +1179,51 @@ export class Arena3D {
       this.crowdInstanced.instanceMatrix.needsUpdate = true;
     }
 
+    this._lastBallVx = b.vx || 0;
+    this._lastBallVz = b.vz || 0;
     this._updateVfx(physics, bx, by, bz, dt);
     this._updateCamera(bx, bz, humanP, dt, isLobby);
   }
 
+  applyCosmetics({ ball, trail, goal } = {}) {
+    if (ball) this._cosmetics.ball = ball;
+    if (trail) this._cosmetics.trail = trail;
+    if (goal) this._cosmetics.goal = goal;
+    if (this.ballMat) {
+      if (this._cosmetics.ball === 'ball_cyber') {
+        this.ballMat.color.setHex(0x67e8f9);
+        this.ballMat.emissive.setHex(0x06b6d4);
+        this.ballMat.emissiveIntensity = 0.45;
+        this.ballMat.metalness = 0.25;
+      } else if (this._cosmetics.ball === 'ball_gold') {
+        this.ballMat.color.setHex(0xfde047);
+        this.ballMat.emissive.setHex(0xca8a04);
+        this.ballMat.emissiveIntensity = 0.28;
+        this.ballMat.metalness = 0.72;
+      } else if (this._cosmetics.ball === 'ball_plasma') {
+        this.ballMat.color.setHex(0xfda4af);
+        this.ballMat.emissive.setHex(0xe11d48);
+        this.ballMat.emissiveIntensity = 0.65;
+        this.ballMat.metalness = 0.35;
+      } else {
+        this.ballMat.color.setHex(0xffffff);
+        this.ballMat.emissive.setHex(0x000000);
+        this.ballMat.emissiveIntensity = 0.0;
+        this.ballMat.metalness = 0.08;
+      }
+      this.ballMat.needsUpdate = true;
+    }
+  }
+
   _trailColorForShot(b) {
-    // Shot style color language: finesse = gold/violet, chip = emerald, power = cyan.
+    const tr = this._cosmetics?.trail;
+    if (tr === 'trail_gold') return 0xfacc15;
+    if (tr === 'trail_crimson') return 0xef4444;
+    if (tr === 'trail_prism') return (Math.floor(this._time * 8) % 2 === 0) ? 0xc084fc : 0x22d3ee;
     const style = b.shotStyle;
     if (style === 'finesse') return 0xf59e0b;
     if (style === 'chip') return 0x10b981;
     if (style === 'power') return 0x38bdf8;
-    // Fallback heuristic when physics hasn't tagged the shot explicitly
     if (b.spinY !== 0) return 0xf59e0b;
     if (b.y > 0.45 && b.vy > 0) return 0x10b981;
     return 0x38bdf8;
@@ -1326,11 +1372,93 @@ export class Arena3D {
     root.add(this._gkLeftHand, this._gkRightHand);
     this.camera.add(root);
     this._gkGlovesGroup = root;
+
+    this._buildThrowInHands();
+    this._buildHologramReticle();
+  }
+
+  _buildThrowInHands() {
+    // 1. şahıs taç atışı: iki kol baş üstünde topu tutar, atışta öne savrulur
+    const root = new THREE.Group();
+    root.visible = false;
+    const skinMat = new THREE.MeshStandardMaterial({ color: 0xf1c29b, roughness: 0.6 });
+    const sleeveMat = new THREE.MeshStandardMaterial({ color: 0x0ea5e9, roughness: 0.45 });
+    const bandMat = new THREE.MeshStandardMaterial({ color: 0x22d3ee, emissive: 0x0891b2, emissiveIntensity: 0.55 });
+
+    const makeArm = (sign) => {
+      const armGrp = new THREE.Group();
+      const forearm = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.048, 0.36, 10), skinMat);
+      forearm.rotation.x = Math.PI * 0.44;
+      forearm.position.set(sign * 0.03, -0.05, 0.16);
+      armGrp.add(forearm);
+
+      const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.056, 0.14, 10), sleeveMat);
+      sleeve.rotation.x = Math.PI * 0.44;
+      sleeve.position.set(sign * 0.05, -0.09, 0.32);
+      armGrp.add(sleeve);
+
+      const band = new THREE.Mesh(new THREE.CylinderGeometry(0.046, 0.046, 0.04, 10), bandMat);
+      band.rotation.x = Math.PI * 0.44;
+      band.position.set(sign * 0.01, -0.01, 0.02);
+      armGrp.add(band);
+
+      const palm = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.12, 0.045), skinMat);
+      palm.position.set(-sign * 0.02, 0.03, -0.05);
+      palm.rotation.y = sign * 0.45;
+      armGrp.add(palm);
+
+      armGrp.position.set(sign * 0.25, 0.24, -0.52);
+      return armGrp;
+    };
+
+    const heldBall = new THREE.Mesh(
+      new THREE.SphereGeometry(0.19, 18, 14),
+      new THREE.MeshStandardMaterial({ map: buildBallTexture(), roughness: 0.35, metalness: 0.08 })
+    );
+    heldBall.position.set(0, 0.28, -0.56);
+
+    this._throwLeftArm = makeArm(-1);
+    this._throwRightArm = makeArm(1);
+    this._throwHeldBall = heldBall;
+    this._throwAnimTimer = 0;
+    this._throwInSleeveMat = sleeveMat;
+    root.add(this._throwLeftArm, this._throwRightArm, heldBall);
+    this.camera.add(root);
+    this._throwInHandsGroup = root;
+  }
+
+  _buildHologramReticle() {
+    // Fütüristik holografik iniş hedef halkası (frikik, korner ve taç iniş noktası)
+    const grp = new THREE.Group();
+    grp.visible = false;
+    const outerGeo = new THREE.RingGeometry(0.62, 0.78, 32);
+    outerGeo.rotateX(-Math.PI * 0.5);
+    const outerMat = new THREE.MeshBasicMaterial({
+      color: 0x22d3ee, transparent: true, opacity: 0.85,
+      blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
+    });
+    const innerGeo = new THREE.RingGeometry(0.22, 0.34, 24);
+    innerGeo.rotateX(-Math.PI * 0.5);
+    const innerMat = new THREE.MeshBasicMaterial({
+      color: 0xfacc15, transparent: true, opacity: 0.9,
+      blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
+    });
+    this._holoOuter = new THREE.Mesh(outerGeo, outerMat);
+    this._holoInner = new THREE.Mesh(innerGeo, innerMat);
+    grp.add(this._holoOuter, this._holoInner);
+    grp.position.set(0, 0.06, 0);
+    this.scene.add(grp);
+    this._holoReticle = grp;
   }
 
   _updateCamera(bx, bz, humanP, dt, isLobby) {
     if (isLobby) {
+      this._throwInCamOn = false;
+      this._fkCamOn = false;
+      this._cornerCamOn = false;
       if (this._gkGlovesGroup) this._gkGlovesGroup.visible = false;
+      if (this._throwInHandsGroup) this._throwInHandsGroup.visible = false;
+      if (this._holoReticle) this._holoReticle.visible = false;
       if (Math.abs(this.camera.fov - 44) > 0.2) {
         this.camera.fov = 44;
         this.camera.updateProjectionMatrix();
@@ -1346,8 +1474,15 @@ export class Arena3D {
     const focusX = humanP ? bx * 0.68 + humanP.x * 0.32 : bx;
     const focusZ = humanP ? bz * 0.68 + humanP.z * 0.32 : bz;
 
-    if (this._fkCamOn) {
-      // Frikik: kamera topun arkasında; bakış nişan yönünü izler (sağa sola çevrilebilir)
+    if (this._throwInCamOn) {
+      // 1. şahıs oyuncu gözünden taç kamerası: taç çizgisinden sahaya doğru göz hizası
+      const yaw = this._fkYaw ?? (this._throwInSignZ < 0 ? Math.PI * 0.5 : -Math.PI * 0.5);
+      const dx = Math.cos(yaw);
+      const dz = Math.sin(yaw);
+      this._camTarget.set(this._fkBallX - dx * 0.25, 1.78, this._fkBallZ - dz * 0.25);
+      this._camLook.set(this._fkBallX + dx * 12.0, 1.15, this._fkBallZ + dz * 12.0);
+    } else if (this._fkCamOn) {
+      // Frikik / Penaltı / Korner: kamera topun arkasında; bakış nişan yönünü izler
       let dx;
       let dz;
       if (this._fkYaw !== undefined && this._fkYaw !== null) {
@@ -1361,7 +1496,9 @@ export class Arena3D {
         dx /= dl;
         dz /= dl;
       }
-      this._camTarget.set(this._fkBallX - dx * 7.5, 2.7, this._fkBallZ - dz * 7.5);
+      const distBack = this._cornerCamOn ? 6.2 : 7.5;
+      const camH = this._cornerCamOn ? 3.2 : 2.7;
+      this._camTarget.set(this._fkBallX - dx * distBack, camH, this._fkBallZ - dz * distBack);
       this._camLook.set(this._fkBallX + dx * 11, 1.1, this._fkBallZ + dz * 11);
     } else if ((this._gkCamOn || (humanP && humanP.isGK)) && humanP) {
       // Gerçek Birinci Şahıs Kaleci Gözü (1st-person GK POV): göz hizasında doğrudan sahaya ve topa bakış
@@ -1380,9 +1517,13 @@ export class Arena3D {
       this._camTarget.set(focusX * 0.85, 14.5, focusZ * 0.72 + 16.5);
       this._camLook.set(focusX * 0.92, 0.5, focusZ * 0.85);
     } else {
-      // PES BroadCast TV Angle
-      this._camTarget.set(focusX * 0.65, 22.5, focusZ * 0.45 + 24.5);
-      this._camLook.set(focusX * 0.78, 0.35, focusZ * 0.62);
+      const leadDamp = 1 - Math.exp(-dt * 4.0);
+      const rawLeadX = Math.max(-4.2, Math.min(4.2, (this._lastBallVx || 0) * 0.22));
+      const rawLeadZ = Math.max(-2.6, Math.min(2.6, (this._lastBallVz || 0) * 0.18));
+      this._camLeadX = (this._camLeadX || 0) + (rawLeadX - (this._camLeadX || 0)) * leadDamp;
+      this._camLeadZ = (this._camLeadZ || 0) + (rawLeadZ - (this._camLeadZ || 0)) * leadDamp;
+      this._camTarget.set((focusX + this._camLeadX * 0.55) * 0.65, 22.5, (focusZ + this._camLeadZ * 0.4) * 0.45 + 24.5);
+      this._camLook.set((focusX + this._camLeadX) * 0.78, 0.35, (focusZ + this._camLeadZ * 0.7) * 0.62);
     }
 
     // Dikey ekranda kamerayı geri çek (kenarlar+arkadaşlar görünsün)
@@ -1404,14 +1545,43 @@ export class Arena3D {
       this._camShake = Math.max(0, this._camShake - dt * 1.8);
     }
 
-    // 1. şahıs kaleci kamerasında geniş açı (62° FOV) + canlı 3D eldiven animasyonu
-    const targetFov = isGkPov && !this._fkCamOn ? 62 : 44;
+    // 1. şahıs kaleci (62°) ve 1. şahıs taç (58°) geniş açı FOV + el/eldiven animasyonu
+    const targetFov = this._throwInCamOn ? 58 : (isGkPov && !this._fkCamOn ? 62 : 44);
     if (Math.abs(this.camera.fov - targetFov) > 0.15) {
       this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 8.0);
       this.camera.updateProjectionMatrix();
     }
+    if (this._throwInHandsGroup) {
+      const showThrow = Boolean(this._throwInCamOn || this._throwAnimTimer > 0);
+      this._throwInHandsGroup.visible = showThrow;
+      if (showThrow) {
+        if (this._throwInSleeveMat && humanP) {
+          this._throwInSleeveMat.color.setHex(humanP.team === MATCH.TEAM_BLUE ? 0x0ea5e9 : 0xef4444);
+        }
+        if (this._throwAnimTimer > 0) {
+          this._throwAnimTimer = Math.max(0, this._throwAnimTimer - dt);
+          const u = 1 - this._throwAnimTimer / 0.28;
+          this._throwInHandsGroup.position.set(0, -u * 0.22, -u * 0.28);
+          this._throwInHandsGroup.rotation.x = -u * 0.85;
+          if (this._throwHeldBall) this._throwHeldBall.visible = u < 0.35;
+        } else {
+          const sway = Math.sin(this._time * 3.0) * 0.012;
+          this._throwInHandsGroup.position.set(0, sway, 0);
+          this._throwInHandsGroup.rotation.x = 0.06;
+          if (this._throwHeldBall) this._throwHeldBall.visible = true;
+        }
+      }
+    }
+    if (this._holoReticle && this._holoReticle.visible) {
+      const pulse = 1.0 + Math.sin(this._time * 6.5) * 0.10;
+      this._holoOuter.scale.setScalar(pulse);
+      this._holoInner.scale.setScalar(1.0 / pulse);
+      this._holoOuter.rotation.z = this._time * 1.4;
+      this._holoInner.rotation.z = -this._time * 2.2;
+    }
+
     if (this._gkGlovesGroup) {
-      const showGloves = Boolean(isGkPov && !this._fkCamOn);
+      const showGloves = Boolean(isGkPov && !this._fkCamOn && !this._throwInCamOn);
       this._gkGlovesGroup.visible = showGloves;
       if (showGloves && humanP) {
         const diving = humanP.diveTimer > 0;
@@ -1440,15 +1610,46 @@ export class Arena3D {
     this.camera.lookAt(this._camLook);
   }
 
-  setFreeKickCamera(x, z, goalSign, on) {
+  setFreeKickCamera(x, z, goalSign, on, isCorner = false) {
     this._fkCamOn = on;
+    this._cornerCamOn = Boolean(on && isCorner);
     if (on) {
+      this._throwInCamOn = false;
       this._fkBallX = x;
       this._fkBallZ = z;
       this._fkGoalSign = goalSign >= 0 ? 1 : -1;
     } else {
       this.fkArcLine.visible = false;
       this.fkGkLine.visible = false;
+      if (this._holoReticle) this._holoReticle.visible = false;
+    }
+  }
+
+  setThrowInCamera(x, z, inSignZ, on) {
+    this._throwInCamOn = Boolean(on);
+    if (on) {
+      this._fkCamOn = false;
+      this._cornerCamOn = false;
+      this._fkBallX = x;
+      this._fkBallZ = z;
+      this._throwInSignZ = inSignZ;
+      this._throwAnimTimer = 0;
+    } else {
+      this.fkArcLine.visible = false;
+      this.fkGkLine.visible = false;
+      if (this._holoReticle) this._holoReticle.visible = false;
+    }
+  }
+
+  triggerThrowInAnim() {
+    this._throwAnimTimer = 0.28;
+  }
+
+  setTargetReticle(x, z, on) {
+    if (!this._holoReticle) return;
+    this._holoReticle.visible = Boolean(on);
+    if (on) {
+      this._holoReticle.position.set(x, 0.06, z);
     }
   }
 

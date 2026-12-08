@@ -107,29 +107,36 @@ const TURF_FRAG = /* glsl */ `
     turf *= 0.992 + mow * 0.014;
 
     /* ------------------------------------------------------------------ */
-    /* 2. Pitch boundary, rounded corners and goal-floor apron.            */
+    /* 2. Sharp FIFA rectangular pitch + outer run-off turf apron.         */
     /* ------------------------------------------------------------------ */
-    float pitchDist = sdRoundBox(p, uPitchHalf, uCornerR);
+    float pitchDist = sdBox(p, uPitchHalf);
+    float apronDist = sdBox(p, uPitchHalf + vec2(2.4, 2.4));
     float goalFloorDist = sdBox(
       vec2(abs(p.x) - (uPitchHalf.x + uGoalDepth * 0.5), p.y),
       vec2(uGoalDepth * 0.52, uGoalHalfW)
     );
 
     float insideTurf = aaFill(min(pitchDist, goalFloorDist));
+    float insideApron = aaFill(apronDist);
     float inGoalMouth = aaFill(goalFloorDist) * (1.0 - aaFill(pitchDist));
     turf = mix(turf, turf * 0.74, inGoalMouth * 0.72);
 
-    vec3 apronColor = mix(uTurfA * 0.24, vec3(0.045, 0.075, 0.110), 0.60);
-    vec3 col = mix(apronColor, turf, insideTurf);
+    // Dış koşu alanı (koyu zümrüt-fütüristik kenar bandı) ve stadyum zemini
+    vec3 runoffColor = mix(uTurfA * 0.42, vec3(0.035, 0.105, 0.125), 0.52);
+    vec3 outerColor = vec3(0.035, 0.055, 0.088);
+    vec3 col = mix(outerColor, runoffColor, insideApron);
+    col = mix(col, turf, insideTurf);
 
     /* ------------------------------------------------------------------ */
-    /* 3. UEFA / PES pitch markings, all fwidth anti-aliased.              */
+    /* 3. UEFA / FIFA pitch markings + subtle cyber boundary halo.         */
     /* ------------------------------------------------------------------ */
     float lineHalfWidth = 0.075;
     float mark = 0.0;
 
-    // Touchlines and goal lines (kalın + tam opak: taç/korner sınırı net görünsün)
-    float boundaryMark = aaStroke(pitchDist, 0.13);
+    // Taç ve kale çizgileri (keskin dikdörtgen + hafif holografik kenar parıltısı)
+    float boundaryMark = aaStroke(pitchDist, 0.135);
+    float boundaryGlow = exp(-abs(pitchDist) * 4.2) * 0.18;
+    col += mix(uAccentBlue, uLineColor, 0.45) * boundaryGlow;
     mark = max(mark, boundaryMark);
 
     // Halfway line.

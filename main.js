@@ -11,10 +11,17 @@ const canvas = document.getElementById('game');
 let game = null;
 let netClient = null;
 let currentUser = null;
+let pendingInviteRoom = (() => {
+  try {
+    const code = new URLSearchParams(location.search).get('room');
+    return code ? code.trim().toUpperCase().slice(0, 5) : '';
+  } catch { return ''; }
+})();
 
 function enterLobby(user = null) {
   currentUser = user;
   hud.setProfile(user);
+  if (user) game?.applyCosmetics?.(user);
   hud.showAuth(false);
   hud.showHud(false);
   hud.showLobby(true);
@@ -22,7 +29,14 @@ function enterLobby(user = null) {
   if (user?.username) {
     game?.setPlayerName(user.username);
   }
-  netClient?.connect().catch(() => {});
+  netClient?.connect().then(() => {
+    if (pendingInviteRoom) {
+      const code = pendingInviteRoom;
+      pendingInviteRoom = '';
+      hud.showToast?.(`🔗 Davet odasına katılınıyor: ${code}`, 'info', 2000);
+      netClient.joinRoom(code, user?.username || hud.getSettings().playerName || 'Misafir').catch(() => {});
+    }
+  }).catch(() => {});
 }
 
 const hud = new HUD({
@@ -63,6 +77,67 @@ const hud = new HUD({
   async onOpenLeaderboard() {
     const players = await netClient.apiLeaderboard().catch(() => []);
     hud.showLeaderboard(players);
+  },
+
+  async onOpenShop() {
+    const shopData = await netClient.apiGetShop().catch(() => null);
+    hud.showShop(true, shopData, netClient.detectPlatform() === 'direct_web');
+  },
+
+  async onBuyItem(itemId) {
+    const res = await netClient.apiBuyItem(itemId).catch(() => ({ ok: false, error: 'Bağlantı hatası.' }));
+    if (!res.ok) {
+      hud.showToast?.(res.error || 'Satın alınamadı.', 'error', 2400);
+      return;
+    }
+    currentUser = res.user;
+    hud.setProfile(currentUser);
+    game?.applyCosmetics?.(currentUser);
+    hud.showToast?.(`🎉 ${res.item?.name || 'Ürün'} açıldı ve kuşanıldı!`, 'success', 2600);
+  },
+
+  async onEquipItem(itemId) {
+    const res = await netClient.apiEquipItem(itemId).catch(() => ({ ok: false, error: 'Kuşanılamadı.' }));
+    if (!res.ok) {
+      hud.showToast?.(res.error || 'Kuşanılamadı.', 'error', 2000);
+      return;
+    }
+    currentUser = res.user;
+    hud.setProfile(currentUser);
+    game?.applyCosmetics?.(currentUser);
+    hud.showToast?.('✅ Kozmetik kuşanıldı!', 'success', 1600);
+  },
+
+  async onClaimDaily() {
+    const res = await netClient.apiClaimDaily().catch(() => ({ ok: false, error: 'Ödül alınamadı.' }));
+    if (!res.ok) {
+      hud.showToast?.(res.error || 'Günlük ödül hazır değil.', 'info', 2200);
+      return;
+    }
+    currentUser = res.user;
+    hud.setProfile(currentUser);
+    const rw = res.reward || {};
+    hud.showToast?.(`🎁 Günlük Ödül (${rw.streak || 1}. gün): +${rw.coins || 0}🪙 +${rw.gems || 0}💎`, 'gold', 3000);
+  },
+
+  async onClaimSponsor() {
+    const res = await netClient.apiClaimSponsor().catch(() => ({ ok: false, error: 'Sandık açılamadı.' }));
+    if (!res.ok) {
+      hud.showToast?.(res.error || 'Sponsor sandığı beklemede.', 'info', 2200);
+      return;
+    }
+    currentUser = res.user;
+    hud.setProfile(currentUser);
+    const rw = res.reward || {};
+    hud.showToast?.(`🎬 Sponsor Sandığı: +${rw.coins || 0}🪙 +${rw.gems || 0}💎`, 'gold', 2800);
+  },
+
+  onSendEmote(emote) {
+    if (game?.isOnline) {
+      netClient?.sendEmote(emote);
+    } else {
+      hud.showToast?.(`${currentUser?.username || 'Sen'}: ${emote}`, 'info', 1600);
+    }
   },
 
   onQuickMatch(settings) {
@@ -277,6 +352,10 @@ netClient = new NetClient({
   onSwapDeclined() {
     hud.showToast?.('🔄 Yer değişimi reddedildi', 'info', 2200);
   },
+
+  onEmote(msg) {
+    hud.showToast?.(`${msg.name || 'Oyuncu'}: ${msg.emote || '🔥'}`, 'info', 1800);
+  },
 });
 
 game = new Game({
@@ -290,6 +369,9 @@ game = new Game({
     if (updated) {
       currentUser = updated;
       hud.setProfile(updated);
+      if (updated.last_reward) {
+        hud.showToast?.(`🏆 Maç Ödülü: +${updated.last_reward.coins}🪙 · +${updated.last_reward.xp} XP`, 'gold', 3000);
+      }
     }
   },
 });
@@ -315,5 +397,8 @@ game = new Game({
     }
   } catch {
     // stay on auth gate
+  }
+  if (pendingInviteRoom) {
+    enterLobby(null);
   }
 })();
